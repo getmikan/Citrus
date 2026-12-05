@@ -3,11 +3,15 @@ title: Журнал изменений
 description: Все влитые в Citrus pull request’ы по темам, со ссылками, и версии форков utls, tls и http.
 ---
 
-Всё, что влито в ветку `dev` с начала проекта (202 pull request’а), по темам. Внутри темы — по номеру PR. Ссылки ведут на PR в [getmikan/Citrus](https://github.com/getmikan/Citrus/pulls?q=is%3Apr+is%3Amerged); там описано, что было не так, что поменялось и как проверяли.
+Всё, что влито в ветку `dev` с начала проекта (203 pull request’а), по темам. Внутри темы — по номеру PR. Ссылки ведут на PR в [getmikan/Citrus](https://github.com/getmikan/Citrus/pulls?q=is%3Apr+is%3Amerged); там описано, что было не так, что поменялось и как проверяли.
 
 Первый бета-релиз [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1) собран из `dev` до [#112](https://github.com/getmikan/Citrus/pull/112). Второй, [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), — из `dev` до [#133](https://github.com/getmikan/Citrus/pull/133). Третий, [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3), — из `dev` до [#198](https://github.com/getmikan/Citrus/pull/198). Четвёртый, [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4), — из `dev` до [#208](https://github.com/getmikan/Citrus/pull/208); его изменения — в первом разделе ниже.
 
 Что из этого меняет поведение для существующих конфигов, собрано на странице [Переход с mihomo](/Citrus/migration/).
+
+## После v1.0.0-beta.4 (ещё не выпущено)
+
+- [#210](https://github.com/getmikan/Citrus/pull/210) Форк getmikan/utls: сервер REALITY принимает ClientHello один раз (повтор уходит на dest) и заранее знает записи dest, клиент при возобновлении сессии заново проверяет цепочку по текущим корням ([PR 8](https://github.com/getmikan/utls/pull/8) форка), а в EncryptedExtensions REALITY больше нет подтверждения `server_name`: с dest без ALPN и без этого подтверждения каждое рукопожатие обрывалось.
 
 ## v1.0.0-beta.4
 
@@ -283,6 +287,7 @@ Citrus подменяет пять библиотек mihomo своими фор
 - `v1.8.9-0.20261020173537-32502cba39f4`: исправления REALITY/JLS из [PR 3 форка](https://github.com/getmikan/utls/pull/3), подключены в [#141](https://github.com/getmikan/Citrus/pull/141); это коммит `dev`, не релизный тег.
 - `v1.8.9-0.20261110224923-a6dee38a3c8d`: отпечаток Chrome 155 из [PR 4](https://github.com/getmikan/utls/pull/4) и [PR 5](https://github.com/getmikan/utls/pull/5) форка, подключён в [#194](https://github.com/getmikan/Citrus/pull/194); коммит `dev`.
 - `v0.0.0-20261111095853-b60cfbd40b44`: форк на metacubex/utls `v1.9.0-alpha.1` из [PR 6](https://github.com/getmikan/utls/pull/6) форка, подключён в [#199](https://github.com/getmikan/Citrus/pull/199); коммит ветки `dev-1.9`.
+- `v0.0.0-20261205232209-e83190d8a0e5`: защита REALITY от повтора ClientHello и проверка корней при возобновлении сессии из [PR 8](https://github.com/getmikan/utls/pull/8) форка и EncryptedExtensions REALITY без подтверждения `server_name` (коммит `e83190d`), подключён в [#210](https://github.com/getmikan/Citrus/pull/210); коммит ветки `dev-1.9`.
 
 - `v1.8.8-citrus.1`: серверная сторона пост-квантового REALITY (подпись ML-DSA-65, требование X25519MLKEM768), отпечатки Firefox 148 и Safari 26.3 ([#10](https://github.com/getmikan/Citrus/pull/10)).
 - `v1.8.8-citrus.2`: исправления ошибок после ревью кода: возобновление сессий, ECH, минимальная версия сервера, сжатые сертификаты, HKDF ([#55](https://github.com/getmikan/Citrus/pull/55)).
