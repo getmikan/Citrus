@@ -1,0 +1,49 @@
+---
+title: Четвёртая бета — один QUIC-сервер на диапазон портов, дробление ClientHello, server-names и public-dest
+description: v1.0.0-beta.4 — QUIC-входящие на диапазоне портов, fragment-opts у VLESS, Trojan и AnyTLS, server-names для сертификата, public-dest в REALITY, ALPN h2 вместе с fallback, utls на v1.9.0-alpha.1.
+date: 2026-12-05
+---
+
+Вышел четвёртый бета-релиз [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). Полный список изменений — в [журнале изменений](/Citrus/changelog/).
+
+## QUIC на диапазоне портов ([#200](https://github.com/getmikan/Citrus/pull/200))
+
+Hysteria2, TUIC, shadowquic и HTTP/3 у trusttunnel с `port: 20000-40000` держат один QUIC-сервер на весь диапазон. Раньше сервер поднимался на каждый порт.
+
+- Ответ уходит с порта, на который клиент писал последним. Клиент Hysteria2, который переходит между портами, больше не теряет соединение на первом переходе.
+- На 1000 портах без клиентов: 1005 горутин вместо 5000, 5–8 МиБ памяти вместо 100–140 МиБ.
+- Входящий с одним портом не изменился. Hysteria2 с `realm` держит сервер на каждый порт, как раньше.
+
+Исправление сделано по отчёту панели mikan: на 20 001 порте нода держала 100 тысяч горутин и 2,4 ГБ кучи.
+
+## Дробление ClientHello ([#204](https://github.com/getmikan/Citrus/pull/204))
+
+`fragment-opts` у VLESS (с TLS или REALITY), Trojan и AnyTLS, с ключами и смыслом ClashFest и SlothClash. Первый ClientHello каждого TCP-соединения с сервером уходит TLS-записями по `length` байт: все одной записью в сокет или, с `delay`, каждая отдельной записью после паузы. Режет библиотека desync, как у исходящего desync.
+
+С `dialer-proxy` дробления нет. Панель mikan присылает `fragment-opts` по настройке «Дробить TLS-рукопожатие». Подробнее — [Дробление ClientHello](/Citrus/start/fragment/).
+
+## Сервер
+
+- **`server-names`** ([#205](https://github.com/getmikan/Citrus/pull/205)). VLESS, Trojan и AnyTLS с сертификатом отдают его только перечисленным SNI: точное имя или `*.example.com` на одну метку. Без SNI (заход на голый IP) и с другим именем рукопожатие обрывается alert’ом до отправки сертификата, и сканер не видит домен ноды. Пустой список работает как раньше.
+- **`public-dest` в `reality-config`** ([#206](https://github.com/getmikan/Citrus/pull/206)). Dest объявлен хостом в интернете. Перед каждым соединением его имя резолвится, адреса самого хоста и локальных сетей отбрасываются, набирается проверенный IP вместо имени. Имя, которое позже начнёт резолвиться во внутреннюю сеть (DNS rebinding), туда не приведёт.
+- **ALPN `h2` вместе с fallback** ([#207](https://github.com/getmikan/Citrus/pull/207), [#208](https://github.com/getmikan/Citrus/pull/208)). VLESS и Trojan на обычном TCP предлагают `h2`, когда есть fallback с `alpn: h2`, и такие соединения получают сайт по HTTP/2. Без него ALPN не согласуется. Код не менялся: поведение закреплено тестами, клиенты mihomo, sing-box и Xray на таких слушателях проверены в interop. Почему `h2` нет у AnyTLS и WebSocket, описано на странице [Fallbacks](/Citrus/start/fallbacks/).
+
+## utls на `v1.9.0-alpha.1` ([#199](https://github.com/getmikan/Citrus/pull/199))
+
+Форк getmikan/utls пересобран на metacubex/utls `v1.9.0-alpha.1`, её требует mihomo v1.19.34. Отпечатки не изменились: ClientHello всех `client-fingerprint` сверены со старым форком, `chrome` — по-прежнему Chrome 155.
+
+## Что меняется для существующих конфигов
+
+- Входящий QUIC на диапазоне портов работает без пакетного чтения и GSO/ECN из quic-go.
+- `fragment-opts`, который раньше пропускался, теперь применяется. `packets` не `tlshello`, неверное значение, прокси без `tls` или с shadow-tls, restls, jls — ошибка конфига.
+- `public-dest`, который раньше пропускался, теперь применяется. С ним dest на `localhost`, loopback или частный адрес — ошибка конфига: REALITY набирает dest на каждое соединение, и такой входящий не принял бы никого. Для dest на самой ноде флаг не ставят.
+- `server-names` без сертификата — ошибка конфига.
+- Встраивающим Citrus как модуль нужно повторить новую строку `replace` для utls.
+
+## Известное
+
+Hysteria2 с `realm` на диапазоне портов по-прежнему держит сервер на каждый порт.
+
+## Дальше
+
+Планы — на странице [Дорожная карта](/Citrus/roadmap/).
