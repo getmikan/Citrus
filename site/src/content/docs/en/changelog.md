@@ -3,11 +3,15 @@ title: Changelog
 description: Every pull request merged into Citrus, by area, with links, and the versions of the utls, tls and http forks.
 ---
 
-Everything merged into `dev` since the project started (202 pull requests), by area. Within an area the order is by PR number. Links go to the PRs in [getmikan/Citrus](https://github.com/getmikan/Citrus/pulls?q=is%3Apr+is%3Amerged), which describe what was wrong, what changed and how it was tested.
+Everything merged into `dev` since the project started (203 pull requests), by area. Within an area the order is by PR number. Links go to the PRs in [getmikan/Citrus](https://github.com/getmikan/Citrus/pulls?q=is%3Apr+is%3Amerged), which describe what was wrong, what changed and how it was tested.
 
 The first beta release, [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), is built from `dev` up to [#112](https://github.com/getmikan/Citrus/pull/112). The second, [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), is built from `dev` up to [#133](https://github.com/getmikan/Citrus/pull/133). The third, [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3), is built from `dev` up to [#198](https://github.com/getmikan/Citrus/pull/198). The fourth, [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4), is built from `dev` up to [#208](https://github.com/getmikan/Citrus/pull/208); its changes are in the first section below.
 
 What changes behaviour for existing configs is collected on [Migrating from mihomo](/Citrus/en/migration/).
+
+## After v1.0.0-beta.4 (not released yet)
+
+- [#210](https://github.com/getmikan/Citrus/pull/210) The getmikan/utls fork: a REALITY server takes a ClientHello once (a replay goes to dest) and learns dest's records ahead of the first client, a client re-checks a resumed session's chain against the current roots ([fork PR 8](https://github.com/getmikan/utls/pull/8)), and REALITY's EncryptedExtensions carry no `server_name` ack: with a dest that negotiates no ALPN and sends no ack every handshake failed.
 
 ## v1.0.0-beta.4
 
@@ -283,6 +287,7 @@ Citrus replaces five mihomo libraries with its own forks through `replace` in `g
 - `v1.8.9-0.20261020173537-32502cba39f4`: REALITY/JLS fixes from [fork PR 3](https://github.com/getmikan/utls/pull/3), pinned in [#141](https://github.com/getmikan/Citrus/pull/141); a `dev` commit, not a release tag.
 - `v1.8.9-0.20261110224923-a6dee38a3c8d`: the Chrome 155 fingerprint from [fork PR 4](https://github.com/getmikan/utls/pull/4) and [fork PR 5](https://github.com/getmikan/utls/pull/5), pinned in [#194](https://github.com/getmikan/Citrus/pull/194); a `dev` commit.
 - `v0.0.0-20261111095853-b60cfbd40b44`: the fork on metacubex/utls `v1.9.0-alpha.1` from [fork PR 6](https://github.com/getmikan/utls/pull/6), pinned in [#199](https://github.com/getmikan/Citrus/pull/199); a `dev-1.9` commit.
+- `v0.0.0-20261205232209-e83190d8a0e5`: REALITY's ClientHello replay guard and the root re-check on resumption from [fork PR 8](https://github.com/getmikan/utls/pull/8), and REALITY's EncryptedExtensions without the `server_name` ack (commit `e83190d`), pinned in [#210](https://github.com/getmikan/Citrus/pull/210); a `dev-1.9` commit.
 
 - `v1.8.8-citrus.1`: the server side of post-quantum REALITY (ML-DSA-65 signature, X25519MLKEM768 requirement), Firefox 148 and Safari 26.3 fingerprints ([#10](https://github.com/getmikan/Citrus/pull/10)).
 - `v1.8.8-citrus.2`: bug fixes from a code review: session resumption, ECH, server minimum version, compressed certificates, HKDF ([#55](https://github.com/getmikan/Citrus/pull/55)).
