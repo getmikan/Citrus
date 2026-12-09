@@ -11,9 +11,9 @@
 #   UPSTREAM_REMOTE  remote name for upstream, added if missing (default: upstream)
 #   DRY_RUN=1        do everything locally, but do not push and do not call gh
 #   GH_TOKEN         token for gh (not needed with DRY_RUN=1)
-#   GH_REPO          this repository as owner/name, for gh (not needed with
-#                    DRY_RUN=1): with the upstream remote, gh would pick
-#                    MetaCubeX/mihomo
+#   GH_REPO          this repository as owner/name, for gh (default:
+#                    GITHUB_REPOSITORY; not needed with DRY_RUN=1): with the
+#                    upstream remote, gh would pick MetaCubeX/mihomo
 set -euo pipefail
 export LC_ALL=C
 
@@ -35,7 +35,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 note() { echo "upstream-sync: $*" >&2; }
 
-if [ "$DRY_RUN" != "1" ] && [ -z "${GH_REPO:-}" ]; then
+export GH_REPO="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
+if [ "$DRY_RUN" != "1" ] && [ -z "$GH_REPO" ]; then
 	note "GH_REPO is not set: gh would open the PR or the issue in MetaCubeX/mihomo."
 	exit 1
 fi
