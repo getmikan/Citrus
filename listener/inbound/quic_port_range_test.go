@@ -1,13 +1,13 @@
 package inbound_test
 
 import (
-	"fmt"
 	"runtime"
 	"testing"
 	"time"
 
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/inbound"
+	"github.com/metacubex/mihomo/listener/internal/porttest"
 
 	"github.com/stretchr/testify/require"
 )
@@ -49,15 +49,19 @@ func TestInboundQUIC_PortRangeCost(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			first := freeUDPRange(t, ports)
-			in, err := test.listen(inbound.BaseOption{NameStr: test.name + "_range", Listen: "127.0.0.1",
-				Port: fmt.Sprintf("%d-%d", first, first+ports-1)})
-			require.NoError(t, err)
 			tunnel := NewHttpTestTunnel()
 			defer tunnel.Close()
 
-			goroutines, memory := runtime.NumGoroutine(), memoryInUse()
-			require.NoError(t, in.Listen(tunnel))
+			var in C.InboundListener
+			var goroutines int
+			var memory int64
+			porttest.ListenOnFreeUDPRange(t, ports, func(portRange string) error {
+				var err error
+				in, err = test.listen(inbound.BaseOption{NameStr: test.name + "_range", Listen: "127.0.0.1", Port: portRange})
+				require.NoError(t, err)
+				goroutines, memory = runtime.NumGoroutine(), memoryInUse()
+				return in.Listen(tunnel)
+			})
 			time.Sleep(200 * time.Millisecond) // let the servers start
 			goroutines, memory = runtime.NumGoroutine()-goroutines, memoryInUse()-memory
 			require.NoError(t, in.Close())

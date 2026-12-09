@@ -15,6 +15,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outbound"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/inbound"
+	"github.com/metacubex/mihomo/listener/internal/porttest"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
 
 	"github.com/stretchr/testify/assert"
@@ -80,49 +81,28 @@ func TestInboundVless_XHTTP_H3_Encryption(t *testing.T) {
 }
 
 // listenVlessXHTTP starts an xhttp inbound with alpn and returns it with its
-// address.
+// address. Port "0" takes a port free for both TCP and UDP: the UDP side
+// binds the port of the TCP side.
 func listenVlessXHTTP(t *testing.T, tunnel *TestTunnel, port string, alpn []string, mode string) (*inbound.Vless, netip.AddrPort) {
 	t.Helper()
-	// The UDP side binds the port of the TCP side. With port 0 the system
-	// picks a TCP port that may sit in a range Windows reserved for UDP, and
-	// Windows hands out ports in sequence, so retrying with port 0 keeps
-	// landing in the same reserved block. Take a port free for both instead,
-	// and try another one if the bind is still refused.
 	var in *inbound.Vless
-	var err error
-	for attempt := 0; ; attempt++ {
-		listenPort := port
-		if port == "0" {
-			p, ok := freeTCPAndUDPPort(t)
-			if !ok && attempt < 49 {
-				continue
-			}
-			if ok {
-				listenPort = strconv.Itoa(p)
-			}
-		}
+	listen := func(port string) error {
 		inboundOptions, _ := xhttpH3Config(mode, alpn)()
-		inboundOptions.BaseOption = inbound.BaseOption{NameStr: "vless_inbound", Listen: "127.0.0.1", Port: listenPort}
+		inboundOptions.BaseOption = inbound.BaseOption{NameStr: "vless_inbound", Listen: "127.0.0.1", Port: port}
 		inboundOptions.Users = []inbound.VlessUser{{Username: "test", UUID: userUUID}}
+		var err error
 		in, err = inbound.NewVless(&inboundOptions)
 		require.NoError(t, err)
-		err = in.Listen(tunnel)
-		if err == nil || port != "0" || attempt >= 49 || !bindRefused(err) {
-			break
-		}
-		_ = in.Close()
+		return in.Listen(tunnel)
 	}
-	require.NoError(t, err)
+	if port == "0" {
+		porttest.ListenOnFreePort(t, listen)
+	} else {
+		require.NoError(t, listen(port))
+	}
 	addrPort, err := netip.ParseAddrPort(in.Address())
 	require.NoError(t, err)
 	return in, addrPort
-}
-
-// bindRefused reports a bind error other than address in use, such as
-// WSAEACCES for a port Windows reserved.
-func bindRefused(err error) bool {
-	var errno syscall.Errno
-	return errors.As(err, &errno) && errno != syscall.EADDRINUSE && errno != 10048 // 10048: WSAEADDRINUSE
 }
 
 func newXHTTPOutbound(t *testing.T, tunnel *TestTunnel, addrPort netip.AddrPort, mode string, alpn []string, downloadALPN []string) *outbound.Vless {
@@ -179,7 +159,7 @@ type bindProbe int
 const (
 	bindFree    bindProbe = iota // the bind succeeded: nothing listens there
 	bindInUse                    // address in use: something listens there
-	bindUnknown                  // another error, e.g. a port Windows reserved (WSAEACCES)
+	bindUnknown                  // another error
 )
 
 // probeBind binds addr on network for a moment.
@@ -208,10 +188,9 @@ func probeBind(network, addr string) bindProbe {
 
 // requireOtherSideFree asserts that an inbound from start leaves its port
 // free on network. Other tests of the package bind random ports too and may
-// hold that number on the other protocol by chance, and Windows refuses binds
-// in its reserved port ranges, so a taken or refused port is retried on a
-// fresh inbound; an inbound that does open the other side is in use on every
-// attempt. If the system refuses every probe, nothing can be proven here.
+// hold that number on the other protocol by chance, so a taken port is
+// retried on a fresh inbound; an inbound that does open the other side is in
+// use on every attempt.
 func requireOtherSideFree(t *testing.T, network string, start func() (io.Closer, netip.AddrPort)) {
 	inUse := 0
 	for range 8 {
@@ -226,7 +205,7 @@ func requireOtherSideFree(t *testing.T, network string, start func() (io.Closer,
 		}
 	}
 	if inUse == 0 {
-		t.Skipf("the system refused every %s probe bind (reserved ports); cannot check", network)
+		t.Fatalf("the system refused every %s probe bind", network)
 	}
 	t.Fatalf("the inbound listens on %s too", network)
 }
@@ -288,37 +267,23 @@ func TestInboundVless_XHTTP_H3Close(t *testing.T) {
 // TCP listener of it open.
 func TestInboundVless_XHTTP_H3PortTaken(t *testing.T) {
 	t.Parallel()
-	var port int
-	var pc net.PacketConn
-	for range 20 { // a port free on TCP whose UDP side this test holds
-		var err error
-		pc, err = net.ListenPacket("udp", "127.0.0.1:0")
-		require.NoError(t, err)
-		port = pc.LocalAddr().(*net.UDPAddr).Port
-		if ln, err := net.Listen("tcp", pc.LocalAddr().String()); err == nil {
-			_ = ln.Close()
-			break
-		}
-		_ = pc.Close()
-		pc = nil
-	}
-	require.NotNil(t, pc)
+	// a port free on TCP whose UDP side this test holds
+	addr := porttest.FreeAddr(t)
+	pc, err := net.ListenPacket("udp", addr)
+	require.NoError(t, err)
 	defer pc.Close()
+	_, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
 
 	inboundOptions, _ := xhttpH3Config("auto", []string{"h3", "h2"})()
-	inboundOptions.BaseOption = inbound.BaseOption{NameStr: "vless_inbound", Listen: "127.0.0.1", Port: strconv.Itoa(port)}
+	inboundOptions.BaseOption = inbound.BaseOption{NameStr: "vless_inbound", Listen: "127.0.0.1", Port: port}
 	inboundOptions.Users = []inbound.VlessUser{{Username: "test", UUID: userUUID}}
 	in, err := inbound.NewVless(&inboundOptions)
 	require.NoError(t, err)
 	tunnel := NewHttpTestTunnel()
 	defer tunnel.Close()
 	require.Error(t, in.Listen(tunnel))
-
-	ln, err := net.Listen("tcp", pc.LocalAddr().String())
-	if err == nil {
-		_ = ln.Close()
-	}
-	assert.NoError(t, err, "the TCP listener of the failed inbound is still open")
+	porttest.RequireFree(t, "tcp", addr)
 }
 
 func TestInboundVless_XHTTP_H3InvalidConfig(t *testing.T) {
@@ -408,16 +373,20 @@ func TestInboundVless_ALPNWithoutXHTTPIgnored(t *testing.T) {
 	tunnel := NewHttpTestTunnel()
 	defer tunnel.Close()
 	start := func() (*inbound.Vless, netip.AddrPort) {
-		inboundOptions := inbound.VlessOption{
-			BaseOption:  inbound.BaseOption{NameStr: "vless_inbound", Listen: "127.0.0.1", Port: "0"},
-			Users:       []inbound.VlessUser{{Username: "test", UUID: userUUID}},
-			Certificate: tlsCertificate,
-			PrivateKey:  tlsPrivateKey,
-			ALPN:        []string{"h3", "h2"},
-		}
-		in, err := inbound.NewVless(&inboundOptions)
-		require.NoError(t, err)
-		require.NoError(t, in.Listen(tunnel))
+		var in *inbound.Vless
+		porttest.ListenOnFreePort(t, func(port string) error {
+			inboundOptions := inbound.VlessOption{
+				BaseOption:  inbound.BaseOption{NameStr: "vless_inbound", Listen: "127.0.0.1", Port: port},
+				Users:       []inbound.VlessUser{{Username: "test", UUID: userUUID}},
+				Certificate: tlsCertificate,
+				PrivateKey:  tlsPrivateKey,
+				ALPN:        []string{"h3", "h2"},
+			}
+			var err error
+			in, err = inbound.NewVless(&inboundOptions)
+			require.NoError(t, err)
+			return in.Listen(tunnel)
+		})
 		addrPort, err := netip.ParseAddrPort(in.Address())
 		require.NoError(t, err)
 		return in, addrPort
