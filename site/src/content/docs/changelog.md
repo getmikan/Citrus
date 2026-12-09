@@ -3,7 +3,7 @@ title: Журнал изменений
 description: Все влитые в Citrus pull request’ы по темам, со ссылками, и версии форков utls, tls и http.
 ---
 
-Всё, что влито в ветку `dev` с начала проекта (203 pull request’а), по темам. Внутри темы — по номеру PR. Ссылки ведут на PR в [getmikan/Citrus](https://github.com/getmikan/Citrus/pulls?q=is%3Apr+is%3Amerged); там описано, что было не так, что поменялось и как проверяли.
+Всё, что влито в ветку `dev` с начала проекта (204 pull request’а), по темам. Внутри темы — по номеру PR. Ссылки ведут на PR в [getmikan/Citrus](https://github.com/getmikan/Citrus/pulls?q=is%3Apr+is%3Amerged); там описано, что было не так, что поменялось и как проверяли.
 
 Первый бета-релиз [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1) собран из `dev` до [#112](https://github.com/getmikan/Citrus/pull/112). Второй, [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), — из `dev` до [#133](https://github.com/getmikan/Citrus/pull/133). Третий, [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3), — из `dev` до [#198](https://github.com/getmikan/Citrus/pull/198). Четвёртый, [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4), — из `dev` до [#208](https://github.com/getmikan/Citrus/pull/208); его изменения — в первом разделе ниже.
 
@@ -12,6 +12,7 @@ description: Все влитые в Citrus pull request’ы по темам, с
 ## После v1.0.0-beta.4 (ещё не выпущено)
 
 - [#210](https://github.com/getmikan/Citrus/pull/210) Форк getmikan/utls: сервер REALITY принимает ClientHello один раз (повтор уходит на dest) и заранее знает записи dest, клиент при возобновлении сессии заново проверяет цепочку по текущим корням ([PR 8](https://github.com/getmikan/utls/pull/8) форка), а в EncryptedExtensions REALITY больше нет подтверждения `server_name`: с dest без ALPN и без этого подтверждения каждое рукопожатие обрывалось.
+- [#212](https://github.com/getmikan/Citrus/pull/212) Еженедельная синхронизация с mihomo открывает PR и issue о конфликтах в getmikan/Citrus. Скрипт добавляет remote `upstream`, и без `GH_REPO` `gh` выбирал MetaCubeX/mihomo: с 26 октября каждый запуск с конфликтами падал, не открыв issue.
 
 ## v1.0.0-beta.4
 

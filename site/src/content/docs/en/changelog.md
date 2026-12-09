@@ -3,7 +3,7 @@ title: Changelog
 description: Every pull request merged into Citrus, by area, with links, and the versions of the utls, tls and http forks.
 ---
 
-Everything merged into `dev` since the project started (203 pull requests), by area. Within an area the order is by PR number. Links go to the PRs in [getmikan/Citrus](https://github.com/getmikan/Citrus/pulls?q=is%3Apr+is%3Amerged), which describe what was wrong, what changed and how it was tested.
+Everything merged into `dev` since the project started (204 pull requests), by area. Within an area the order is by PR number. Links go to the PRs in [getmikan/Citrus](https://github.com/getmikan/Citrus/pulls?q=is%3Apr+is%3Amerged), which describe what was wrong, what changed and how it was tested.
 
 The first beta release, [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), is built from `dev` up to [#112](https://github.com/getmikan/Citrus/pull/112). The second, [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), is built from `dev` up to [#133](https://github.com/getmikan/Citrus/pull/133). The third, [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3), is built from `dev` up to [#198](https://github.com/getmikan/Citrus/pull/198). The fourth, [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4), is built from `dev` up to [#208](https://github.com/getmikan/Citrus/pull/208); its changes are in the first section below.
 
@@ -12,6 +12,7 @@ What changes behaviour for existing configs is collected on [Migrating from miho
 ## After v1.0.0-beta.4 (not released yet)
 
 - [#210](https://github.com/getmikan/Citrus/pull/210) The getmikan/utls fork: a REALITY server takes a ClientHello once (a replay goes to dest) and learns dest's records ahead of the first client, a client re-checks a resumed session's chain against the current roots ([fork PR 8](https://github.com/getmikan/utls/pull/8)), and REALITY's EncryptedExtensions carry no `server_name` ack: with a dest that negotiates no ALPN and sends no ack every handshake failed.
+- [#212](https://github.com/getmikan/Citrus/pull/212) The weekly mihomo sync opens its PR and its conflict issue in getmikan/Citrus. The script adds an `upstream` remote, and without `GH_REPO` `gh` picked MetaCubeX/mihomo: since October 26 every run with conflicts failed without opening the issue.
 
 ## v1.0.0-beta.4
 
