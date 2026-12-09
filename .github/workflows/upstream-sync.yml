@@ -21,6 +21,9 @@
 #   the job does nothing. Delete that branch to make the job try again.
 # - Merge sync PRs with a merge commit, not squash: otherwise the next sync
 #   sees the same upstream commits again.
+# - This repository is a GitHub fork of MetaCubeX/mihomo and the script adds
+#   an `upstream` remote, so gh on its own picks MetaCubeX/mihomo and fails
+#   to open the PR or the issue there. GH_REPO pins gh to this repository.
 name: Upstream sync
 
 on:
@@ -56,6 +59,7 @@ jobs:
       - name: Merge upstream
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           BASE_BRANCH: dev
           UPSTREAM_URL: https://github.com/MetaCubeX/mihomo
           UPSTREAM_BRANCH: Alpha
