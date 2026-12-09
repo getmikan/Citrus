@@ -194,24 +194,17 @@ func HandleSocks4(conn net.Conn, tunnel C.Tunnel, store auth.AuthStore, addition
 func HandleSocks5(conn net.Conn, tunnel C.Tunnel, store auth.AuthStore, additions ...inbound.Addition) {
 	authenticator := store.Authenticator()
 	authStore.SetHandshakeDeadline(conn)
-	target, command, user, err := socks5.ServerHandshake(conn, authenticator)
+	// The session and the UDP association are in place before the success
+	// reply: a client may send its first datagram as soon as it reads it.
+	binding := &sessionBinding{conn: conn, store: store, authenticator: authenticator}
+	defer binding.release()
+	target, command, user, err := socks5.ServerHandshake(conn, authenticator, binding.beforeReply)
 	if err != nil {
 		conn.Close()
 		return
 	}
 	authStore.ClearHandshakeDeadline(conn)
-	// the session dies with the user when its users can change at runtime
-	release, ok := authStore.BindSession(store, authenticator, user, conn)
-	if !ok {
-		conn.Close()
-		return
-	}
-	defer release()
 	if command == socks5.CmdUDPAssociate {
-		// The association lives as long as this control connection (RFC 1928 §7);
-		// the UDP listener only relays for clients that hold one when auth is on.
-		release := addAssociation(store, conn.LocalAddr(), conn.RemoteAddr(), user, target.UDPAddr())
-		defer release()
 		defer conn.Close()
 		io.Copy(io.Discard, conn)
 		return

@@ -1,9 +1,7 @@
 package socks
 
 import (
-	"math/rand/v2"
 	"net"
-	"strconv"
 	"testing"
 	"time"
 
@@ -12,6 +10,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	authStore "github.com/metacubex/mihomo/listener/auth"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/internal/porttest"
 	"github.com/metacubex/mihomo/transport/socks5"
 
 	"github.com/stretchr/testify/require"
@@ -45,10 +44,6 @@ func newSocksPair(t *testing.T, store auth.AuthStore) (*Listener, *UDPListener, 
 	additions := []inbound.Addition{inbound.WithInName("test-socks")}
 
 	// The UDP listener shares the TCP listener's port, as the real inbounds do.
-	// Windows hands out ephemeral ports in sequence and excludes UDP and TCP
-	// ports in blocks of 100 (Hyper-V and others), several blocks in a row,
-	// so even 20 tries of port 0 can all land in excluded ports. Try random
-	// ports below the ephemeral range, where those blocks are not placed.
 	newTCP := func(listen string) (*Listener, error) {
 		return NewWithConfig(LC.AuthServer{Enable: true, Listen: listen, AuthStore: store}, inbound.NewListenConfig(), tunnel, additions...)
 	}
@@ -57,18 +52,17 @@ func newSocksPair(t *testing.T, store auth.AuthStore) (*Listener, *UDPListener, 
 	}
 	var tcp *Listener
 	var udp *UDPListener
-	var err error
-	for i := 0; i < 50; i++ {
-		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(20000+rand.IntN(20000)))
+	porttest.ListenOnFreePort(t, func(port string) error {
+		addr := net.JoinHostPort("127.0.0.1", port)
+		var err error
 		if udp, err = newUDP(addr); err != nil {
-			continue
+			return err
 		}
-		if tcp, err = newTCP(addr); err == nil {
-			break
+		if tcp, err = newTCP(addr); err != nil {
+			_ = udp.Close()
 		}
-		_ = udp.Close()
-	}
-	require.NoError(t, err)
+		return err
+	})
 	t.Cleanup(func() {
 		_ = tcp.Close()
 		_ = udp.Close()
@@ -95,7 +89,7 @@ func associate(t *testing.T, addr string, user *socks5.User) net.Conn {
 	return conn
 }
 
-func waitAssociation(t *testing.T, store auth.AuthStore, udp *UDPListener, client net.PacketConn, want bool) {
+func waitAssociation(t *testing.T, store auth.AuthStore, udp *UDPListener, client interface{ LocalAddr() net.Addr }, want bool) {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		return hasAssociation(store, udp.packetConn.LocalAddr(), client.LocalAddr()) == want

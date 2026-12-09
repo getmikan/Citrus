@@ -288,6 +288,75 @@ func TestInitialHandshakeContextDeadlineRemainsHardLimit(t *testing.T) {
 	}
 }
 
+// readClientSoftReset reads the client's packets up to its soft reset for key
+// 1 and drops the server packets they acknowledge. The client's ACK flusher
+// may acknowledge the server's soft reset in a P_ACK_V1 of its own before the
+// soft reset goes out: both orders are valid.
+func readClientSoftReset(ctx context.Context, server *ControlChannel) (*ControlPacket, error) {
+	for {
+		raw, err := server.io.ReadPacket(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read client soft reset: %w", err)
+		}
+		packet, _, _, err := DecodeControlPacket(server.crypt, raw)
+		if err != nil {
+			return nil, fmt.Errorf("decode client soft reset: %w", err)
+		}
+		server.mu.Lock()
+		for _, ackID := range packet.AckIDs {
+			delete(server.pending, ackID)
+		}
+		server.mu.Unlock()
+		if packet.Opcode == PAckV1 && packet.KeyID == 1 {
+			continue
+		}
+		if packet.Opcode != PControlSoftResetV1 || packet.KeyID != 1 || packet.MessageID != 0 {
+			return nil, fmt.Errorf("unexpected client reset: opcode=%s key=%d message=%d", packet.Opcode, packet.KeyID, packet.MessageID)
+		}
+		return packet, nil
+	}
+}
+
+// The ACK flusher of a real client can send the ACK of the server's soft reset
+// in a P_ACK_V1 of its own before the client's soft reset.
+func TestReadClientSoftResetAfterStandaloneAck(t *testing.T) {
+	clientIO, serverIO := newMemoryPacketPair()
+	var clientID, serverID SessionID
+	copy(clientID[:], []byte("client01"))
+	copy(serverID[:], []byte("server01"))
+	client := NewControlChannel(clientIO, nil, clientID)
+	client.SetRemoteSessionID(serverID)
+	server := NewControlChannel(serverIO, nil, serverID)
+	server.SetRemoteSessionID(clientID)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	server.AdoptKeyID(1)
+	if _, err := server.Send(ctx, PControlSoftResetV1, nil); err != nil {
+		t.Fatal(err)
+	}
+	soft, err := client.waitForSoftReset(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.AdoptKeyID(1)
+	client.MarkReceived(soft.MessageID)
+	client.QueueAck(soft.MessageID)
+	if err := client.SendAck(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SendSoftReset(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := readClientSoftReset(ctx, server); err != nil {
+		t.Fatal(err)
+	}
+	if n := server.PendingMessages(); n != 0 {
+		t.Fatalf("%d server packets left unacknowledged", n)
+	}
+}
+
 func TestRealTLSRekeySurvivesExtendedAuthPending(t *testing.T) {
 	for _, useTLSAuth := range []bool{false, true} {
 		name := "plain"
@@ -376,24 +445,12 @@ func TestRealTLSRekeySurvivesExtendedAuthPending(t *testing.T) {
 				// ControlChannel is a client-side production type. The test peer
 				// consumes the client's reset here, then hands the same reliable
 				// stream to tls.Server for the actual TLS/KM2/PUSH exchange.
-				rawReset, err := serverIO.ReadPacket(ctx)
+				clientReset, err := readClientSoftReset(ctx, server)
 				if err != nil {
-					serverErr <- fmt.Errorf("read client soft reset: %w", err)
-					return
-				}
-				clientReset, _, _, err := DecodeControlPacket(serverCrypt, rawReset)
-				if err != nil {
-					serverErr <- fmt.Errorf("decode client soft reset: %w", err)
-					return
-				}
-				if clientReset.Opcode != PControlSoftResetV1 || clientReset.KeyID != 1 || clientReset.MessageID != 0 {
-					serverErr <- fmt.Errorf("unexpected client reset: opcode=%s key=%d message=%d", clientReset.Opcode, clientReset.KeyID, clientReset.MessageID)
+					serverErr <- err
 					return
 				}
 				server.mu.Lock()
-				for _, ackID := range clientReset.AckIDs {
-					delete(server.pending, ackID)
-				}
 				server.recvMessage = 1
 				server.ackPending = appendAck(server.ackPending, clientReset.MessageID)
 				server.mu.Unlock()

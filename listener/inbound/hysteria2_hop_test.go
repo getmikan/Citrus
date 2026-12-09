@@ -6,8 +6,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math/rand/v2"
-	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -15,33 +13,10 @@ import (
 	"github.com/metacubex/mihomo/adapter/outbound"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/inbound"
+	"github.com/metacubex/mihomo/listener/internal/porttest"
 
 	"github.com/stretchr/testify/require"
 )
-
-// freeUDPRange finds n consecutive free UDP ports on 127.0.0.1.
-func freeUDPRange(t *testing.T, n int) int {
-	t.Helper()
-	for range 50 {
-		first := 20000 + rand.IntN(40000-n)
-		var held []net.PacketConn
-		for p := first; p < first+n; p++ {
-			c, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", p))
-			if err != nil {
-				break
-			}
-			held = append(held, c)
-		}
-		for _, c := range held {
-			_ = c.Close()
-		}
-		if len(held) == n {
-			return first
-		}
-	}
-	t.Fatal("no free range of UDP ports")
-	return 0
-}
 
 // TestInboundHysteria2_PortHopping keeps one connection busy while the client
 // hops between the ports of the range: the QUIC connection must survive every
@@ -65,21 +40,22 @@ func TestInboundHysteria2_PortHopping(t *testing.T) {
 
 func testInboundHysteria2PortHopping(t *testing.T, obfs string) {
 	const ports = 10
-	first := freeUDPRange(t, ports)
-	spec := fmt.Sprintf("%d-%d", first, first+ports-1)
-
-	in, err := inbound.NewHysteria2(&inbound.Hysteria2Option{
-		BaseOption:   inbound.BaseOption{NameStr: "hysteria2_hop", Listen: "127.0.0.1", Port: spec},
-		Users:        map[string]string{"test": userUUID},
-		Certificate:  tlsCertificate,
-		PrivateKey:   tlsPrivateKey,
-		Obfs:         obfs,
-		ObfsPassword: userUUID,
-	})
-	require.NoError(t, err)
 	tunnel := NewHttpTestTunnel()
 	defer tunnel.Close()
-	require.NoError(t, in.Listen(tunnel))
+	var in *inbound.Hysteria2
+	spec := porttest.ListenOnFreeUDPRange(t, ports, func(portRange string) error {
+		var err error
+		in, err = inbound.NewHysteria2(&inbound.Hysteria2Option{
+			BaseOption:   inbound.BaseOption{NameStr: "hysteria2_hop", Listen: "127.0.0.1", Port: portRange},
+			Users:        map[string]string{"test": userUUID},
+			Certificate:  tlsCertificate,
+			PrivateKey:   tlsPrivateKey,
+			Obfs:         obfs,
+			ObfsPassword: userUUID,
+		})
+		require.NoError(t, err)
+		return in.Listen(tunnel)
+	})
 	defer in.Close()
 
 	outboundOptions := outbound.Hysteria2Option{

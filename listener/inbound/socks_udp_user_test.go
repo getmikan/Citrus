@@ -13,6 +13,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outbound"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/inbound"
+	"github.com/metacubex/mihomo/listener/internal/porttest"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 
@@ -87,28 +88,18 @@ func TestInboundSocksUDPUser(t *testing.T) {
 	tunnel.UpdateProxies(map[string]C.Proxy{"DIRECT": adapter.NewProxy(outbound.NewDirect())}, nil)
 	tunnel.OnRunning()
 	name := fmt.Sprintf("socks-udp-user-%d", time.Now().UnixNano())
-	// the UDP relay is on the port of the TCP listener: take a port that is
-	// free for both. On Windows a free port of one protocol can fall in a
-	// range the system reserves for the other, and then that bind is refused.
+	// the UDP relay is on the port of the TCP listener
 	var in *inbound.Socks
-	var err error
-	for i := 0; i < 50; i++ {
-		port, ok := freeTCPAndUDPPort(t)
-		if !ok {
-			continue
-		}
+	porttest.ListenOnFreePort(t, func(port string) error {
+		var err error
 		in, err = inbound.NewSocks(&inbound.SocksOption{
-			BaseOption: inbound.BaseOption{NameStr: name, Listen: "127.0.0.1", Port: strconv.Itoa(port)},
+			BaseOption: inbound.BaseOption{NameStr: name, Listen: "127.0.0.1", Port: port},
 			Users:      inbound.AuthUsers{{Username: "alice", Password: "alice-pass"}},
 			UDP:        true,
 		})
 		require.NoError(t, err)
-		if err = in.Listen(tunnel.Tunnel); err == nil {
-			break
-		}
-		_ = in.Close()
-	}
-	require.NoError(t, err)
+		return in.Listen(tunnel.Tunnel)
+	})
 	t.Cleanup(func() { _ = in.Close() })
 
 	um := statistic.DefaultManager.Users()
@@ -141,20 +132,4 @@ func TestInboundSocksUDPUser(t *testing.T) {
 	require.Error(t, err)
 	stat, _ = um.Get(statistic.UserKey{Inbound: name, User: "alice"})
 	require.Equal(t, int64(1), stat.RejectReasons[statistic.RejectMaxConns], strconv.Quote(fmt.Sprint(stat.RejectReasons)))
-}
-
-// freeTCPAndUDPPort returns a loopback port that both a TCP listener and a
-// UDP socket could bind just now.
-func freeTCPAndUDPPort(t *testing.T) (int, bool) {
-	t.Helper()
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	defer tcp.Close()
-	port := tcp.Addr().(*net.TCPAddr).Port
-	udp, err := net.ListenPacket("udp", "127.0.0.1:"+strconv.Itoa(port))
-	if err != nil {
-		return 0, false
-	}
-	_ = udp.Close()
-	return port, true
 }
