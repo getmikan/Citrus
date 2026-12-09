@@ -263,7 +263,7 @@ fi
 	fi
 	echo "### Before merging"
 	echo
-	echo "- [ ] CI ran. A PR opened with \`GITHUB_TOKEN\` does not start other workflows: push an empty commit to this branch, close and reopen the PR, or run Test by hand."
+	echo "- [ ] CI ran: the job started Test, Security and Xray interop on this branch. PR Build runs only for pull requests: push an empty commit to this branch, or close and reopen the PR."
 	echo "- [ ] \`go.mod\` keeps the Citrus \`replace\` directives and the module path \`github.com/metacubex/mihomo\`."
 	echo "- [ ] Branding is intact (\`constant/path.go\`, \`constant/version.go\`)."
 	echo "- [ ] Removed protocols stay removed (SSR, Hysteria v1, TUIC v4, shadowstream, v2ray-plugin) and upstream changes to them are dropped."
@@ -296,6 +296,13 @@ else
 	gh pr create --base "$BASE_BRANCH" --head "$SYNC_BRANCH" --title "$PR_TITLE" --body-file "$WORK/pr.md" "${DRAFT[@]}"
 	PR_NUMBER="$(gh pr list --state open --head "$SYNC_BRANCH" --json number --jq '.[0].number // empty')"
 fi
+
+# A PR opened with GITHUB_TOKEN starts no workflows; workflow_dispatch is the
+# exception, so start the checks on the sync branch here.
+for workflow in test.yml security.yml interop.yml; do
+	gh workflow run "$workflow" --ref "$SYNC_BRANCH" ||
+		note "could not start ${workflow} on ${SYNC_BRANCH}; run it by hand"
+done
 
 # A conflict issue from an earlier run is resolved by this PR.
 gh issue list --state open --search "\"${ISSUE_PREFIX}\" in:title" --json number,title \

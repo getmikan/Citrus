@@ -13,10 +13,12 @@
 # - The repository setting "Allow GitHub Actions to create and approve pull
 #   requests" (Settings > Actions > General > Workflow permissions) must be on,
 #   or `gh pr create` fails.
-# - A PR opened with GITHUB_TOKEN does not trigger other workflows, so Test
-#   and Build do not run on it by themselves. Push an empty commit to the sync
+# - A PR opened with GITHUB_TOKEN does not trigger other workflows; the one
+#   event it may trigger is workflow_dispatch, so the job starts Test,
+#   Security and Xray interop on the sync branch itself (`actions: write`).
+#   PR Build runs only for pull requests: push an empty commit to the sync
 #   branch (`git commit --allow-empty -m "ci: run checks"`), or close and
-#   reopen the PR, to run them.
+#   reopen the PR, to run it.
 # - While a sync branch that already has the latest upstream commit exists,
 #   the job does nothing. Delete that branch to make the job try again.
 # - Merge sync PRs with a merge commit, not squash: otherwise the next sync
@@ -34,6 +36,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
   issues: write
