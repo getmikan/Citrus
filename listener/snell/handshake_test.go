@@ -116,7 +116,7 @@ func TestSnellHandshakeDeadlineClearedAfterRequest(t *testing.T) {
 			timeout := testHandshakeTimeout
 			client := serveSnellOnce(t, version, "", 4*timeout)
 			stream := snell.StreamConn(client, []byte(testPSK), version)
-			if err := snell.WriteHeader(stream, "1.2.3.4", 80, version); err != nil {
+			if err := snell.WriteHeader(stream, "1.2.3.4", 80, version, false, nil); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(4 * timeout)
