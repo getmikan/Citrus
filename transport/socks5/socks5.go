@@ -106,7 +106,13 @@ type User struct {
 }
 
 // ServerHandshake fast-tracks SOCKS initialization to get target address to connect on server side.
-func ServerHandshake(rw net.Conn, authenticator auth.Authenticator) (addr Addr, command Command, user string, err error) {
+//
+// beforeReply, unless nil, is called once the client is authenticated and its
+// request is read, and only then the success reply is written: a client may
+// act on the reply at once, e.g. send the first datagram of a UDP ASSOCIATE,
+// so what the reply promises has to be in place by then. When beforeReply
+// fails, the client gets a general failure reply and its error is returned.
+func ServerHandshake(rw net.Conn, authenticator auth.Authenticator, beforeReply func(addr Addr, command Command, user string) error) (addr Addr, command Command, user string, err error) {
 	// Read RFC 1928 for request and reply structure and sizes.
 	buf := make([]byte, MaxAddrLen)
 	// read VER, NMETHODS, METHODS
@@ -196,10 +202,17 @@ func ServerHandshake(rw net.Conn, authenticator auth.Authenticator) (addr Addr, 
 		localAddr := ParseAddrToSocksAddr(rw.LocalAddr())
 		if localAddr == nil {
 			err = ErrAddressNotSupported
-		} else {
-			// write VER REP RSV ATYP BND.ADDR BND.PORT
-			_, err = rw.Write(bytes.Join([][]byte{{5, 0, 0}, localAddr}, []byte{}))
+			break
 		}
+		if beforeReply != nil {
+			if err = beforeReply(addr, command, user); err != nil {
+				// the error to return is the one of beforeReply
+				_, _ = rw.Write(bytes.Join([][]byte{{5, byte(ErrGeneralFailure), 0}, localAddr}, []byte{}))
+				break
+			}
+		}
+		// write VER REP RSV ATYP BND.ADDR BND.PORT
+		_, err = rw.Write(bytes.Join([][]byte{{5, 0, 0}, localAddr}, []byte{}))
 	case CmdBind:
 		fallthrough
 	default:
