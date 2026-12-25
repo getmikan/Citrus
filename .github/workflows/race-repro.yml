@@ -32,7 +32,7 @@ jobs:
         working-directory: test/race-repro
         run: |
           set -o pipefail
-          export GOTOOLCHAIN=local GOMAXPROCS=28
+          export GOTOOLCHAIN=local GOMAXPROCS=28 SECS=240
           rc=0
           for i in 1 2 3 4; do
             go test -race -count=1 -v ./... 2>&1 | tee "$GITHUB_WORKSPACE/run-$i.log" || rc=1
