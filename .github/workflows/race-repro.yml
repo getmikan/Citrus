@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         run: [1, 2, 3, 4, 5]
-        what: [base, client-fix, server-wait]
+        what: [server-look, both]
     container: golang:1.26.12
     env:
       GOTOOLCHAIN: local
@@ -29,11 +29,12 @@ jobs:
         env:
           WHAT: ${{ matrix.what }}
         run: |
-          case $WHAT in
-          base) export HTTPHT_EAGER=1 ;;
-          server-wait) export HTTPHT_EAGER=1 HTTPHT_FIRST=60s ;;
-          client-fix) go test -race -count=20 -run 'TestLazyConn|TestDialerOpens' ./transport/sudoku/tsudoku/httpht ;;
-          esac
+          if [ $WHAT = server-look ]; then export HTTPHT_EAGER=1; fi
+          echo "== unit tests with the fixes"
+          HTTPHT_EAGER= go test -race -count=20 -run 'TestLazyConn|TestDialerOpens|TestProbe' ./transport/sudoku/tsudoku/...
+          echo "== and without them, both must fail"
+          HTTPHT_EAGER=1 go test -race -count=1 -run 'TestDialerOpens' ./transport/sudoku/tsudoku/httpht && exit 9
+          HTTPHT_NOLOOK=1 go test -race -count=1 -run 'TestProbeReads' ./transport/sudoku/tsudoku && exit 9
           for i in 1 2 3 4 5 6 7 8; do timeout 1500 sh -c 'while :; do :; done' & done
           export PROBE_RUNS=400
           rc=0

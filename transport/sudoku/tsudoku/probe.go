@@ -20,6 +20,7 @@ import (
 // hello at once, so one that sends nothing for probeFirst is a probe
 // waiting for the server to speak first, as for SMTP: the fallback speaks.
 const (
+	probeLook  = 50 * time.Millisecond
 	probeIdle  = 3 * time.Second
 	probeMax   = 30 * time.Second
 	maxProbe   = 16 << 10
@@ -63,6 +64,10 @@ func (p *probe) Read(b []byte) (int, error) {
 		b = b[:n]
 	}
 	n, err := p.Conn.Read(b)
+	if n == 0 && len(p.sent) == 0 && errors.Is(err, os.ErrDeadlineExceeded) && os.Getenv("HTTPHT_NOLOOK") == "" {
+		p.SetReadDeadline(time.Now().Add(probeLook))
+		n, err = p.Conn.Read(b)
+	}
 	p.sent = append(p.sent, b[:n]...)
 	return n, err
 }
