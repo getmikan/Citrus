@@ -1,6 +1,8 @@
 package httpht
 
 import (
+	"fmt"
+	"os"
 	"context"
 	"io"
 	"net"
@@ -72,6 +74,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c := s.conn(t.sid, t.seq == 0 || t.kind == kindPush && t.seq < window, r.RemoteAddr)
 	if c == nil {
+		probe("404 no conn", t, r)
 		http.NotFound(w, r)
 		return
 	}
@@ -88,6 +91,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, maxPush+1))
 	if err != nil || len(b) > maxPush || !c.push(r.Context(), t.seq, b) {
+		c.mu.Lock()
+		closed, next := c.closed, c.next
+		c.mu.Unlock()
+		probe(fmt.Sprintf("400 err=%v len=%d ctx=%v closed=%v next=%d", err, len(b), r.Context().Err(), closed, next), t, r)
 		w.WriteHeader(http.StatusBadRequest)
 	}
 }
@@ -217,6 +224,7 @@ func (c *serverConn) pull(w http.ResponseWriter, ctx context.Context, seq uint32
 				err = rc.Flush()
 			}
 			if err != nil {
+				fmt.Fprintf(os.Stderr, "HTTPHT pull write error %v remote=%v\n", err, c.remote)
 				c.Close()
 				return true
 			}
@@ -305,3 +313,7 @@ type addr string
 
 func (a addr) Network() string { return "httpht" }
 func (a addr) String() string  { return string(a) }
+
+func probe(what string, t token, r *http.Request) {
+	fmt.Fprintf(os.Stderr, "%s HTTPHT %s kind=%d seq=%d remote=%s cl=%d\n", time.Now().Format("05.000000"), what, t.kind, t.seq, r.RemoteAddr, r.ContentLength)
+}

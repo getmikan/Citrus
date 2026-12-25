@@ -116,6 +116,7 @@ func (s *Server) ServeConn(c net.Conn) {
 			s.web.send(&replayed{c, io.MultiReader(bytes.NewReader(p.sent), c)})
 			return
 		}
+		println("HTTPHT fallback", c.RemoteAddr().String(), err.Error(), len(p.sent))
 		s.fallback(c, p.sent)
 		return
 	}
