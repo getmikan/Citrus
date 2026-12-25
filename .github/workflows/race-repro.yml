@@ -1,7 +1,7 @@
 name: Race repro
 
-# Investigation only, not for merging: runs the inbound suite under the race
-# detector several times on hosted runners, on two Go versions.
+# Investigation only, not for merging: a small program with public code that
+# gave a race report with one goroutine on both sides on one machine.
 on:
   push:
     branches:
@@ -11,36 +11,36 @@ permissions:
   contents: read
 
 jobs:
-  inbound:
+  ss2022:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        go: ["1.27.5"]
-        run: [1, 2, 3, 4, 5, 6, 7, 8]
-    container: golang:${{ matrix.go }}
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    container: golang:1.26.12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          repository: MetaCubeX/mihomo
-          ref: v1.19.36
       - name: Machine
         run: |
           go version
-          grep -m1 'model name' /proc/cpuinfo
-          nproc
+          grep 'model name' /proc/cpuinfo | sort | uniq -c
           uname -r
           sha256sum "$(go env GOROOT)/src/runtime/race/internal/amd64v1/race_linux.syso"
-      - name: Inbound suite with -race
+      - name: Four runs of four minutes
         shell: bash
+        working-directory: test/race-repro
         run: |
           set -o pipefail
-          GOTOOLCHAIN=local go test -race -tags with_gvisor -count=1 -timeout 25m ./listener/inbound 2>&1 | tee inbound-race.log
+          export GOTOOLCHAIN=local GOMAXPROCS=28
+          rc=0
+          for i in 1 2 3 4; do
+            go test -race -count=1 -v ./... 2>&1 | tee "$GITHUB_WORKSPACE/run-$i.log" || rc=1
+          done
+          exit $rc
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: inbound-race-go${{ matrix.go }}-${{ matrix.run }}
-          path: inbound-race.log
-          if-no-files-found: ignore
+          name: ss2022-${{ matrix.run }}
+          path: run-*.log
           retention-days: 14
