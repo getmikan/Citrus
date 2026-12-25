@@ -1,0 +1,43 @@
+name: Race repro
+
+# Investigation only, not for merging: runs the inbound suite under the race
+# detector several times on hosted runners, on two Go versions.
+on:
+  push:
+    branches:
+      - test/race-repro-runners
+
+permissions:
+  contents: read
+
+jobs:
+  inbound:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.27.5", "1.26.12"]
+        run: [1, 2, 3, 4, 5, 6]
+    container: golang:${{ matrix.go }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Machine
+        run: |
+          go version
+          grep -m1 'model name' /proc/cpuinfo
+          nproc
+          uname -r
+          sha256sum "$(go env GOROOT)/src/runtime/race/internal/amd64v1/race_linux.syso"
+      - name: Inbound suite with -race
+        shell: bash
+        run: |
+          set -o pipefail
+          GOTOOLCHAIN=local go test -race -tags with_gvisor -count=1 -timeout 25m ./listener/inbound 2>&1 | tee inbound-race.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: inbound-race-go${{ matrix.go }}-${{ matrix.run }}
+          path: inbound-race.log
+          if-no-files-found: ignore
+          retention-days: 14
