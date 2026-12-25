@@ -1,6 +1,7 @@
 package httpht
 
 import (
+	"os"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -40,6 +41,12 @@ func NewDialer(url, serverKey string, tc *tls.Config, dial func(ctx context.Cont
 	t.TLSClientConfig = tc
 	if dial != nil {
 		t.DialContext = dial
+	}
+	if !strings.HasPrefix(url, "https:") && os.Getenv("HTTPHT_EAGER") == "" {
+		dial := t.DialContext
+		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return newLazyConn(ctx, func(ctx context.Context) (net.Conn, error) { return dial(ctx, network, addr) }), nil
+		}
 	}
 	return newDialer(url, serverKey, t)
 }

@@ -1,6 +1,7 @@
 package tsudoku
 
 import (
+	"os"
 	"bytes"
 	"errors"
 	"io"
@@ -19,11 +20,17 @@ import (
 // hello at once, so one that sends nothing for probeFirst is a probe
 // waiting for the server to speak first, as for SMTP: the fallback speaks.
 const (
-	probeFirst = time.Second
 	probeIdle  = 3 * time.Second
 	probeMax   = 30 * time.Second
 	maxProbe   = 16 << 10
 )
+
+var probeFirst = func() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("HTTPHT_FIRST")); err == nil {
+		return d
+	}
+	return time.Second
+}()
 
 var errProbe = errors.New("sudoku: handshake too long")
 
