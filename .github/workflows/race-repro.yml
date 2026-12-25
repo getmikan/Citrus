@@ -13,12 +13,12 @@ permissions:
 jobs:
   flaky:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         run: [1, 2, 3, 4]
-        what: [naive, naive-race, sudoku, sudoku-race]
+        what: [naive-original, sudoku, sudoku-race, sudoku-load]
     container: golang:1.26.12
     env:
       GOTOOLCHAIN: local
@@ -31,12 +31,17 @@ jobs:
         run: |
           set -o pipefail
           case $WHAT in
-          naive) args="-run ^TestProbeNaive$" n=1500 ;;
-          naive-race) args="-race -run ^TestProbeNaive$" n=600 ;;
-          sudoku) args="-run ^TestProbeSudokuMask$ -parallel 4" n=120 ;;
-          sudoku-race) args="-race -run ^TestProbeSudokuMask$ -parallel 4" n=40 ;;
+          naive-original) args="-race -run ^TestNaiveRemovedUserNotReading$/^http$" c=600 GOMAXPROCS=28 ;;
+          sudoku) args="-run ^TestProbeSudokuMask$ -parallel 8" n=6000 ;;
+          sudoku-race) args="-race -run ^TestProbeSudokuMask$ -parallel 8" n=800 ;;
+          sudoku-load)
+            args="-race -run ^TestProbeSudokuMask$ -parallel 4" n=400
+            for i in 1 2 3 4 5 6 7 8; do timeout 1500 sh -c 'while :; do :; done' & done ;;
           esac
-          PROBE_RUNS=$n go test -tags with_gvisor -count=1 -v -timeout 20m $args ./listener/inbound >"probe.log" 2>&1; rc=$?
+          export GOMAXPROCS PROBE_RUNS=${n:-0}
+          [ -n "${GOMAXPROCS:-}" ] || unset GOMAXPROCS
+          rc=0
+          go test -tags with_gvisor -count=${c:-1} -v -timeout 24m $args ./listener/inbound >"probe.log" 2>&1 || rc=$?
           grep -aE "NAIVE bad|^--- |^ok|^FAIL|HTTPHT" probe.log | sort | uniq -c | sort -rn | head -40
           exit $rc
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
