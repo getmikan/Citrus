@@ -103,8 +103,11 @@ func TUNUDPSessionLimit() int {
 // udpSession is the limiter's handle on one UDP session.
 type udpSession struct {
 	limiter *udpSessionLimiter
-	key     string // of the NAT table
-	sender  C.PacketSender
+	// Hold the SDK generation until the entire slot is released, including
+	// an eviction Close that outlives both packet workers (nil for the CLI).
+	embedded *embeddedFlowRun
+	key      string // of the NAT table
+	sender   C.PacketSender
 
 	// ctx ends when the limit closes the session before its outbound is there: a
 	// pending sniff, lookup or dial is given up then. attach ends it and sets
@@ -135,11 +138,11 @@ type udpSession struct {
 
 // newUDPSession returns the handle of a new session, or nil when the session
 // is not limited: only TUN sessions are. Every method works on nil.
-func newUDPSession(metadata *C.Metadata) *udpSession {
+func newUDPSession(metadata *C.Metadata, embedded *embeddedFlowRun) *udpSession {
 	if metadata.Type != C.TUN {
 		return nil
 	}
-	return tunUDPSessions.newSession()
+	return tunUDPSessions.newSession(embedded)
 }
 
 // context returns the context the session is set up with, for use before attach.
@@ -181,7 +184,11 @@ func (s *udpSession) open(key string) bool {
 		return true
 	}
 	s.key = key
-	return s.limiter.admit(s)
+	if !s.limiter.admit(s) {
+		s.embedded.childDone()
+		return false
+	}
+	return true
 }
 
 // wait blocks until the session has its slot. After an error there is nothing
@@ -198,6 +205,11 @@ func (s *udpSession) wait() error {
 		select {
 		case <-s.ready:
 			return nil
+		case <-s.ctx.Done():
+			if s.limiter.abandon(s) {
+				return s.ctx.Err()
+			}
+			return nil // it got its slot just now; dial sees cancellation
 		case <-retry.C:
 			s.limiter.retryEvict(s)
 		case <-timeout.C:
@@ -307,9 +319,10 @@ func newUDPSessionLimiter(limit int) *udpSessionLimiter {
 	return &udpSessionLimiter{limit: limit}
 }
 
-func (l *udpSessionLimiter) newSession() *udpSession {
-	s := &udpSession{limiter: l, index: -1}
-	s.ctx, s.cancel = context.WithCancel(context.Background())
+func (l *udpSessionLimiter) newSession(embedded *embeddedFlowRun) *udpSession {
+	s := &udpSession{limiter: l, index: -1, embedded: embedded}
+	embedded.child()
+	s.ctx, s.cancel = context.WithCancel(embedded.context())
 	s.touch()
 	return s
 }
@@ -378,6 +391,7 @@ func (l *udpSessionLimiter) abandon(s *udpSession) bool {
 	s.waiting = nil
 	l.refused++
 	s.cancel()
+	s.embedded.childDone()
 	return true
 }
 
@@ -412,6 +426,7 @@ func (l *udpSessionLimiter) release(s *udpSession) {
 		s.cancel()
 	}
 	l.grantLocked()
+	s.embedded.childDone()
 }
 
 // setLimit changes the limit and returns the previous one. Sessions above a

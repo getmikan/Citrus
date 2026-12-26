@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -40,7 +41,7 @@ var InterfaceName = "Meta"
 var EnforceBindInterface = false
 
 type Listener struct {
-	closed  bool
+	closed  atomic.Bool
 	options LC.Tun
 	handler *ListenerHandler
 	tunName string
@@ -48,6 +49,7 @@ type Listener struct {
 
 	tunIf    tun.Tun
 	tunStack tun.Stack
+	cancel   context.CancelFunc
 
 	networkUpdateMonitor    tun.NetworkUpdateMonitor
 	defaultInterfaceMonitor tun.DefaultInterfaceMonitor
@@ -74,6 +76,8 @@ type ListenerHandler struct {
 	Inet4Address          []netip.Prefix
 	Inet6Address          []netip.Prefix
 	DisableICMPForwarding bool
+	closed                *atomic.Bool
+	lifetime              context.Context
 }
 
 var emptyAddressSet = []*netipx.IPSet{{}}
@@ -134,7 +138,30 @@ func checkTunName(tunName string) (ok bool) {
 	return true
 }
 
-func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Listener, err error) {
+func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (*Listener, error) {
+	return newListener(options, tunnel, nil, additions...)
+}
+
+// NewWithDevice creates a raw-IP TUN stack using an externally supplied packet
+// device. Network settings (addresses, routes and DNS) belong to the embedding
+// application; no native TUN is opened, and no system routes are installed.
+// It takes ownership of device even if construction fails. Close must be idempotent.
+func NewWithDevice(options LC.Tun, tunnel C.Tunnel, device tun.Tun) (*Listener, error) {
+	if device == nil {
+		return nil, E.New("packet device is nil")
+	}
+	if options.AutoRoute || options.AutoDetectInterface || options.AutoRedirect || options.FileDescriptor != 0 || options.Stack != C.TunMips || options.GSO || options.RecvMsgX || options.SendMsgX {
+		_ = device.Close()
+		return nil, E.New("external packet device requires mips stack and host-owned network settings")
+	}
+	l, err := newListener(options, tunnel, device)
+	if err != nil {
+		_ = device.Close()
+	}
+	return l, err
+}
+
+func newListener(options LC.Tun, tunnel C.Tunnel, device tun.Tun, additions ...inbound.Addition) (l *Listener, err error) {
 	if len(additions) == 0 {
 		additions = []inbound.Addition{
 			inbound.WithInName("DEFAULT-TUN"),
@@ -149,13 +176,15 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 	if options.AutoRedirect && !options.AutoRoute {
 		return nil, E.New("`auto-route` is required by `auto-redirect`")
 	}
-	ctx := context.TODO()
+	var ctx context.Context = context.TODO()
 	rpTunnel := tunnel.(P.Tunnel)
 	if options.GSOMaxSize == 0 {
 		options.GSOMaxSize = 65536
 	}
 	tunName := options.Device
-	if options.FileDescriptor == 0 && (tunName == "" || !checkTunName(tunName)) {
+	if device != nil {
+		tunName = "sdk-packetflow"
+	} else if options.FileDescriptor == 0 && (tunName == "" || !checkTunName(tunName)) {
 		tunName = CalculateInterfaceName(InterfaceName)
 		options.Device = tunName
 	}
@@ -331,14 +360,19 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 		DisableICMPForwarding: options.DisableICMPForwarding,
 	}
 	l = &Listener{
-		closed:  false,
 		options: options,
 		handler: handler,
 		tunName: tunName,
 	}
+	handler.closed = &l.closed
+	if device != nil {
+		ctx, l.cancel = context.WithCancel(ctx)
+	}
+	handler.lifetime = ctx
+	created := l
 	defer func() {
 		if err != nil {
-			l.Close()
+			created.Close()
 			l = nil
 		}
 	}()
@@ -482,17 +516,20 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 
 	}
 
-	err = l.buildAndroidRules(&tunOptions)
+	err = prepareAndroidTunRules(device, &tunOptions, l.buildAndroidRules)
 	if err != nil {
 		err = E.Cause(err, "build android rules")
 		return
 	}
-	tunIf, err := tunNew(tunOptions)
-	if err != nil {
-		err = E.Cause(err, "configure tun interface")
-		return
+	tunIf := device
+	if tunIf == nil {
+		tunIf, err = tunNew(tunOptions)
+		if err != nil {
+			err = E.Cause(err, "configure tun interface")
+			return
+		}
+		l.forwardingCheck = startForwardingCheck(l)
 	}
-	l.forwardingCheck = startForwardingCheck(l)
 
 	l.dnsServerIp = dnsServerIp
 	// after tun.New sing-tun has set DNS to TUN interface
@@ -556,6 +593,18 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 	l.addrStr = fmt.Sprintf("%s(%s,%s), mtu: %d, auto route: %v, auto redir: %v, ip stack: %s, dns mode: %s",
 		tunName, tunOptions.Inet4Address, tunOptions.Inet6Address, tunMTU, options.AutoRoute, options.AutoRedirect, options.Stack, options.DNSMode)
 	return
+}
+
+// An already established VpnService device has host-owned routing and app
+// filters. Consulting Android's system package database here requires root.
+func prepareAndroidTunRules(device tun.Tun, opts *tun.Options, native func(*tun.Options) error) error {
+	if device == nil {
+		return native(opts)
+	}
+	if len(opts.IncludePackage)+len(opts.ExcludePackage)+len(opts.IncludeAndroidUser) != 0 {
+		return E.New("apply per-app filters to the platform VPN before supplying the TUN")
+	}
+	return nil
 }
 
 // startStack records tunStack before starting it, so the deferred Close in New
@@ -699,7 +748,10 @@ func parseRange[T constraints.Integer](uidRanges []ranges.Range[T], rangeList []
 }
 
 func (l *Listener) Close() error {
-	l.closed = true
+	l.closed.Store(true)
+	if l.cancel != nil {
+		l.cancel()
+	}
 	resolver.RemoveSystemDnsBlacklist(l.dnsServerIp...)
 	if l.autoRedirectOutputMark != 0 {
 		dialer.DefaultRoutingMark.CompareAndSwap(l.autoRedirectOutputMark, 0)

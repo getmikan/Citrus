@@ -41,7 +41,7 @@ const (
 var (
 	status        = atomic.NewInt32Enum(Suspend)
 	udpInit       sync.Once
-	udpQueues     []chan C.PacketAdapter
+	udpQueues     []chan queuedUDP
 	natTable      = nat.New()
 	rules         []C.Rule
 	listeners     = make(map[string]C.InboundListener)
@@ -58,7 +58,7 @@ var (
 	udpInOnce sync.Once
 
 	// Outbound Rule
-	mode = Rule
+	mode = atomic.NewInt32Enum(Rule)
 
 	// default timeout for UDP session
 	udpTimeout = 60 * time.Second
@@ -89,17 +89,24 @@ func initUDP() {
 		numUDPWorkers = num
 	}
 
-	udpQueues = make([]chan C.PacketAdapter, numUDPWorkers)
+	udpQueues = make([]chan queuedUDP, numUDPWorkers)
 	for i := 0; i < numUDPWorkers; i++ {
-		queue := make(chan C.PacketAdapter, queueCapacity)
+		queue := make(chan queuedUDP, queueCapacity)
 		udpQueues[i] = queue
 		go processUDP(queue)
 	}
 }
 
 func (t tunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
-	udpInit.Do(initUDP)
+	handleUDPPacketForRun(packet, metadata, embeddedFlows.Load())
+}
 
+func handleUDPPacketForRun(packet C.UDPPacket, metadata *C.Metadata, run *embeddedFlowRun) {
+	if run != nil && (run != embeddedFlows.Load() || run.context().Err() != nil || !isHandle(metadata.Type)) {
+		packet.Drop()
+		return
+	}
+	udpInit.Do(initUDP)
 	packetAdapter := C.NewPacketAdapter(packet, metadata)
 	key := packetAdapter.Key()
 
@@ -107,7 +114,7 @@ func (t tunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
 	queueNo := uint(hash) % uint(len(udpQueues))
 
 	select {
-	case udpQueues[queueNo] <- packetAdapter:
+	case udpQueues[queueNo] <- (queuedUDP{packetAdapter, run}):
 	default:
 		packet.Drop()
 	}
@@ -307,12 +314,12 @@ func UpdateSniffer(dispatcher *sniffer.Dispatcher) {
 
 // Mode return current mode
 func Mode() TunnelMode {
-	return mode
+	return mode.Load()
 }
 
 // SetMode change the mode of tunnel
 func SetMode(m TunnelMode) {
-	mode = m
+	mode.Store(m)
 }
 
 func FindProcessMode() process.FindProcessMode {
@@ -473,7 +480,7 @@ func resolveMetadata(ctx context.Context, metadata *C.Metadata) (proxy C.Proxy, 
 		helper.FindProcess = nil
 	}
 
-	switch mode {
+	switch mode.Load() {
 	case Direct:
 		proxy = proxies["DIRECT"]
 	case Global:
@@ -482,22 +489,36 @@ func resolveMetadata(ctx context.Context, metadata *C.Metadata) (proxy C.Proxy, 
 	default:
 		proxy, rule, err = match(metadata, helper)
 	}
+	if err == nil && proxy == nil {
+		err = errors.New("route has no available outbound proxy")
+	}
 	return
 }
 
+type queuedUDP struct {
+	packet C.PacketAdapter
+	run    *embeddedFlowRun // captured on ingress, never resolved again on dequeue
+}
+
 // processUDP starts a loop to handle udp packet
-func processUDP(queue chan C.PacketAdapter) {
-	for conn := range queue {
-		handleUDPConn(conn)
+func processUDP(queue chan queuedUDP) {
+	for item := range queue {
+		handleUDPConn(item.packet, item.run)
 	}
 }
 
-func handleUDPConn(packet C.PacketAdapter) {
-	if !isHandle(packet.Metadata().Type) {
+func handleUDPConn(packet C.PacketAdapter, embedded *embeddedFlowRun) {
+	if embedded != embeddedFlows.Load() || !isHandle(packet.Metadata().Type) {
 		packet.Drop()
 		return
 	}
 
+	finish, ok := embedded.acquire(nil)
+	if !ok {
+		packet.Drop()
+		return
+	}
+	defer finish()
 	metadata := packet.Metadata()
 	if !metadata.Valid() {
 		packet.Drop()
@@ -515,7 +536,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 	key := packet.Key()
 	var session *udpSession
 	sender, loaded := natTable.GetOrCreate(key, func() C.PacketSender {
-		session = newUDPSession(metadata)
+		session = newUDPSession(metadata, embedded)
 		sender := newPacketSender()
 		if sniffingEnable && snifferDispatcher.Enable() {
 			return session.wrap(snifferDispatcher.UDPSniff(packet, sender, newProtocolVerdict()))
@@ -530,6 +551,15 @@ func handleUDPConn(packet C.PacketAdapter) {
 			return
 		}
 		dial := func() (C.PacketConn, C.WriteBackProxy, error) {
+			// TUN sessions inherit the embedded generation and add their own
+			// eviction cancellation. Other inbounds still inherit the generation.
+			sessionCtx := embedded.context()
+			if session != nil {
+				sessionCtx = session.context()
+			}
+			if err := sessionCtx.Err(); err != nil {
+				return nil, nil, err
+			}
 			originMetadata := metadata  // save origin metadata
 			metadata = metadata.Clone() // don't modify PacketAdapter's metadata
 
@@ -537,13 +567,13 @@ func handleUDPConn(packet C.PacketAdapter) {
 				log.Warnln("[UDP] DoSniff error: %s", err.Error())
 				return nil, nil, err
 			}
-			if session.context().Err() != nil {
+			if sessionCtx.Err() != nil {
 				return nil, nil, errUDPSessionClosed
 			}
 
 			_ = preHandleMetadata(metadata) // error was pre-checked
 
-			proxy, rule, err := resolveMetadata(session.context(), metadata)
+			proxy, rule, err := resolveMetadata(sessionCtx, metadata)
 			if err != nil {
 				log.Warnln("[UDP] Parse metadata failed: %s", err.Error())
 				return nil, nil, err
@@ -557,27 +587,34 @@ func handleUDPConn(packet C.PacketAdapter) {
 			}
 
 			dialMetadata := metadata.Pure()
-			ctx, cancel := context.WithTimeout(session.context(), C.DefaultUDPTimeout)
+			ctx, cancel := context.WithTimeout(sessionCtx, C.DefaultUDPTimeout)
 			defer cancel()
 			failed, dialStart := failedHistory()
 			rawPc, err := retry(ctx, func(ctx context.Context) (C.PacketConn, error) {
 				return proxy.ListenPacketContext(ctx, dialMetadata)
 			}, func(err error) {
-				if session.context().Err() == nil { // not a dial the session limit gave up
+				if sessionCtx.Err() == nil { // not a dial the session limit gave up
 					logMetadataErr(metadata, rule, proxy, err)
 				}
 			})
 			if err != nil {
 				admission.Release()
 				// a session the limit closed while it was dialed did not fail
-				if failed != nil && session.context().Err() == nil {
+				if failed != nil && sessionCtx.Err() == nil {
 					failed.Add(metadata, rule, proxy, err, dialStart)
 				}
 				return nil, nil, err
 			}
 			logMetadata(metadata, rule, rawPc)
 
-			pc := statistic.NewUDPTrackerAdmitted(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, admission)
+			var pc C.PacketConn
+			if !embedded.admitTracker(func() {
+				pc = statistic.NewUDPTrackerAdmitted(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, admission)
+			}) {
+				_ = rawPc.Close()
+				admission.Release()
+				return nil, nil, context.Canceled
+			}
 			if !session.attach(pc, metadata) {
 				_ = pc.Close()
 				return nil, nil, errUDPSessionClosed
@@ -587,11 +624,17 @@ func handleUDPConn(packet C.PacketAdapter) {
 			oAddrPort := dialMetadata.AddrPort()
 			writeBackProxy := nat.NewWriteBackProxy(packet)
 
-			go handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort, session)
+			embedded.child()
+			go func() {
+				defer embedded.childDone()
+				handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort, session)
+			}()
 			return pc, writeBackProxy, nil
 		}
 
+		embedded.child()
 		go func() {
+			defer embedded.childDone()
 			if err := session.wait(); err != nil {
 				sender.Close()
 				natTable.DeleteSender(key, sender, nil)
@@ -659,16 +702,21 @@ func protocolVerdict(metadata *C.Metadata) bool {
 }
 
 func handleTCPConn(connCtx C.ConnContext) {
+	embedded := embeddedFlows.Load()
 	if !isHandle(connCtx.Metadata().Type) {
 		_ = connCtx.Conn().Close()
 		return
 	}
 
-	defer func(conn net.Conn) {
-		_ = conn.Close()
-	}(connCtx.Conn())
+	finish, ok := embedded.acquire(connCtx.Conn())
+	if !ok {
+		_ = connCtx.Conn().Close()
+		return
+	}
+	defer finish()
+	defer connCtx.Conn().Close()
 
-	remoteConn, cancel := dialTCPConn(connCtx)
+	remoteConn, cancel := dialTCPConn(connCtx, embedded)
 	if remoteConn == nil {
 		return
 	}
@@ -692,7 +740,7 @@ func handleTCPConn(connCtx C.ConnContext) {
 // instead of 8 KiB.
 //
 //go:noinline
-func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
+func dialTCPConn(connCtx C.ConnContext, embedded *embeddedFlowRun) (C.Conn, context.CancelFunc) {
 	metadata := connCtx.Metadata()
 	if !metadata.Valid() {
 		log.Warnln("[Metadata] not valid: %#v", metadata)
@@ -724,7 +772,7 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 		return nil, nil
 	}
 
-	proxy, rule, err := resolveMetadata(context.Background(), metadata)
+	proxy, rule, err := resolveMetadata(embedded.context(), metadata)
 	if err != nil {
 		log.Warnln("[Metadata] parse failed: %s", err.Error())
 		return nil, nil
@@ -773,7 +821,7 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 	var peekBytes []byte
 	var peekLen int
 
-	ctx, cancel := tcpConnectContext(context.Background())
+	ctx, cancel := tcpConnectContext(embedded.context())
 	failed, dialStart := failedHistory()
 	remoteConn, err := retry(ctx, func(ctx context.Context) (remoteConn C.Conn, err error) {
 		remoteConn, err = proxy.DialContext(ctx, dialMetadata)
@@ -818,8 +866,14 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 	}
 	logMetadata(metadata, rule, remoteConn)
 
-	remoteConn = statistic.NewTCPTrackerAdmitted(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, admission)
-	tracked = true
+	if !embedded.admitTracker(func() {
+		remoteConn = statistic.NewTCPTrackerAdmitted(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, admission)
+		tracked = true
+	}) {
+		_ = remoteConn.Close()
+		cancel()
+		return nil, nil
+	}
 
 	if peeking {
 		_ = conn.SetReadDeadline(time.Now()) // stop unfinished peek
@@ -895,9 +949,9 @@ func logMetadata(metadata *C.Metadata, rule C.Rule, remoteConn C.Connection) {
 		} else {
 			log.Infoln("[%s] %s --> %s match %s using %s", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.LogAddress(), rule.RuleType().String(), remoteConn.Chains().String())
 		}
-	case mode == Global:
+	case mode.Load() == Global:
 		log.Infoln("[%s] %s --> %s using GLOBAL", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.LogAddress())
-	case mode == Direct:
+	case mode.Load() == Direct:
 		log.Infoln("[%s] %s --> %s using DIRECT", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.LogAddress())
 	default:
 		log.Infoln("[%s] %s --> %s doesn't match any rule using %s", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.LogAddress(), remoteConn.Chains().String())
@@ -1018,6 +1072,9 @@ func shouldStopRetry(err error) bool {
 func retry[T any](ctx context.Context, ft func(context.Context) (T, error), fe func(err error)) (t T, err error) {
 	s := slowdown.New()
 	for i := 0; i < 10; i++ {
+		if err = ctx.Err(); err != nil {
+			return
+		}
 		t, err = ft(ctx)
 		if err != nil {
 			if fe != nil {
