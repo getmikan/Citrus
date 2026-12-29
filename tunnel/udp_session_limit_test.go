@@ -37,7 +37,7 @@ func (c *closeCountingPacketConn) Close() error {
 }
 
 func openSession(l *udpSessionLimiter) (*udpSession, bool) {
-	s := l.newSession()
+	s := l.newSession(nil)
 	s.wrap(newPacketSender())
 	return s, s.open("")
 }
@@ -183,9 +183,9 @@ func TestUDPSessionReleased(t *testing.T) {
 
 func TestUDPSessionOnlyForTUN(t *testing.T) {
 	for _, typ := range []C.Type{C.SOCKS5, C.TUNNEL, C.TPROXY, C.VLESS, C.HYSTERIA2} {
-		assert.Nil(t, newUDPSession(&C.Metadata{Type: typ}), typ.String())
+		assert.Nil(t, newUDPSession(&C.Metadata{Type: typ}, nil), typ.String())
 	}
-	s := newUDPSession(&C.Metadata{Type: C.TUN})
+	s := newUDPSession(&C.Metadata{Type: C.TUN}, nil)
 	require.NotNil(t, s)
 	assert.Same(t, tunUDPSessions, s.limiter)
 

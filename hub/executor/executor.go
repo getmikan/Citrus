@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -89,6 +90,17 @@ func ParseWithBytes(buf []byte) (*config.Config, error) {
 
 // ApplyConfig dispatch configure to all parts without ExternalController
 func ApplyConfig(cfg *config.Config, force bool) {
+	_ = applyConfig(cfg, force, false, nil)
+}
+
+// ApplyEmbeddedConfig uses the existing core pipeline while propagating
+// listener/TUN startup failures. Provider failures use the normal log/retry path. The library owns its process-local listeners;
+// unlike the executable it must never invoke iptables or UI auto-downloads.
+func ApplyEmbeddedConfig(cfg *config.Config, beforeRunning func() error) error {
+	return applyConfig(cfg, true, true, beforeRunning)
+}
+
+func applyConfig(cfg *config.Config, force, embedded bool, beforeRunning func() error) error {
 	mux.Lock()
 	defer mux.Unlock()
 	log.SetLevel(cfg.General.LogLevel)
@@ -111,11 +123,13 @@ func ApplyConfig(cfg *config.Config, force bool) {
 	updateGeneral(cfg.General, true)
 	updateDNS(cfg.DNS, cfg.General.IPv6)
 	updateNTP(cfg.NTP) // initialize NTP after DNS because an NTP server may be a hostname.
-	updateListeners(cfg.General, cfg.Listeners, force)
+	listenerErr := updateListeners(cfg.General, cfg.Listeners, force)
 	retireUsers(cfg.Listeners)
 	updateUserLimits(cfg.UserLimits)
 	updateTun(cfg.General) // tun should not care "force"
-	updateIPTables(cfg)
+	if !embedded {
+		updateIPTables(cfg)
+	}
 	updateTunnels(cfg.Tunnels)
 
 	tunnel.OnInnerLoading()
@@ -126,11 +140,29 @@ func ApplyConfig(cfg *config.Config, force bool) {
 	updateProfile(cfg)
 	loadProvider(cfg.RuleProviders)
 	runtime.GC()
+	if embedded {
+		// Keep the data plane closed if a listener failed. The
+		// SDK will tear the partially applied configuration down.
+		err := listenerErr
+		if n := listener.FailedInboundListeners(); n != 0 {
+			err = errors.Join(err, fmt.Errorf("%d configured inbound listener(s) failed", n))
+		}
+		if err == nil && beforeRunning != nil {
+			err = beforeRunning()
+		}
+		if err != nil {
+			tunnel.OnSuspend()
+			eventbus.PublishConfigReload(err)
+			return err
+		}
+	}
 	tunnel.OnRunning()
-	updateUpdater(cfg)
-
-	resolver.ResetConnection()
+	if !embedded {
+		updateUpdater(cfg)
+		resolver.ResetConnection()
+	} // Embedded reloads drained and reset old DNS work before parsing.
 	eventbus.PublishConfigReload(nil)
+	return nil
 }
 
 // updateUserLimits replaces the per-user limits with those of the
@@ -259,7 +291,7 @@ func GetGeneral() *config.General {
 // listeners keep the ports they run on (a client may have changed them with
 // PATCH /configs); they are still rebound when allow-lan or bind-address
 // changed.
-func updateListeners(general *config.General, listeners map[string]C.InboundListener, force bool) {
+func updateListeners(general *config.General, listeners map[string]C.InboundListener, force bool) error {
 	listener.PatchInboundListeners(listeners, tunnel.Tunnel, true)
 
 	inbound.SetAccessPolicy(general.SkipAuthPrefixes, general.LanAllowedIPs, general.LanDisAllowedIPs)
@@ -271,13 +303,14 @@ func updateListeners(general *config.General, listeners map[string]C.InboundList
 		ports := listener.GetPorts()
 		port, socksPort, redirPort, tproxyPort, mixedPort = ports.Port, ports.SocksPort, ports.RedirPort, ports.TProxyPort, ports.MixedPort
 	}
-	listener.ReCreateHTTP(port, tunnel.Tunnel)
-	listener.ReCreateSocks(socksPort, tunnel.Tunnel)
+	httpErr := listener.ReCreateHTTP(port, tunnel.Tunnel)
+	socksErr := listener.ReCreateSocks(socksPort, tunnel.Tunnel)
 	listener.ReCreateRedir(redirPort, tunnel.Tunnel)
 	listener.ReCreateTProxy(tproxyPort, tunnel.Tunnel)
-	listener.ReCreateMixed(mixedPort, tunnel.Tunnel)
+	mixedErr := listener.ReCreateMixed(mixedPort, tunnel.Tunnel)
 	listener.ReCreateShadowSocks(general.ShadowSocksConfig, tunnel.Tunnel)
 	listener.ReCreateTuic(general.TuicServer, tunnel.Tunnel)
+	return errors.Join(httpErr, socksErr, mixedErr)
 }
 
 func updateMetrics(c *config.Metrics) {

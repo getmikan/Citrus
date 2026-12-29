@@ -93,6 +93,19 @@ Pull requests go to `dev`, where every change is tested and goes into the next r
 Releases are built from `main`. How to send a change:
 [Contributing](https://getmikan.github.io/Citrus/en/project/contributing/).
 
+## SDK for app developers
+
+Embed the same Citrus engine rather than spawning the standalone executable.
+The SDK provides Android AAR, iOS XCFramework and desktop shared-library
+builds with a stable C ABI. See the [integration guide in English](docs/sdk/README.en.md)
+or [Russian](docs/sdk/README.ru.md), and the [C header](sdk/desktop/include/citrus.h)
+for desktop consumers. SDK builds and test results are published as artifacts
+of the **Citrus SDK** workflow. Compilation does not certify device VPN behavior;
+the host app owns OS permissions, VPN lifecycle and its data.
+
+Applications using the library should credit **Powered by Citrus** and follow
+the GPL-3.0 distribution obligations described in the integration guide.
+
 ## Security
 
 Please report a vulnerability privately, not in an issue: [SECURITY.md](SECURITY.md) says how.

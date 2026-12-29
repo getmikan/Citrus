@@ -4,6 +4,7 @@ package accept
 import (
 	"errors"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/log"
@@ -26,6 +27,17 @@ func Next(l net.Listener, closed func() bool) (net.Conn, error) {
 	for {
 		c, err := l.Accept()
 		if err == nil {
+			if f := connectionHook.Load(); f != nil {
+				wrapped := (*f)(c, closed)
+				if wrapped == nil {
+					_ = c.Close()
+					if closed() {
+						return nil, net.ErrClosed
+					}
+					continue
+				}
+				c = wrapped
+			}
 			return c, nil
 		}
 		if errors.Is(err, net.ErrClosed) || closed() {
@@ -40,3 +52,16 @@ func Next(l net.Listener, closed func() bool) (net.Conn, error) {
 		time.Sleep(delay)
 	}
 }
+
+// SetConnectionHook installs an optional process-owned wrapper for accepted
+// inbound connections, before protocol negotiation. A nil result rejects the
+// connection. No hook is set by the standalone core.
+func SetConnectionHook(h func(net.Conn, func() bool) net.Conn) {
+	if h == nil {
+		connectionHook.Store(nil)
+		return
+	}
+	connectionHook.Store(&h)
+}
+
+var connectionHook atomic.Pointer[func(net.Conn, func() bool) net.Conn]

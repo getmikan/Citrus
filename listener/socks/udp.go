@@ -2,6 +2,7 @@ package socks
 
 import (
 	"context"
+	"io"
 	"net"
 	"sync/atomic"
 
@@ -19,6 +20,7 @@ type UDPListener struct {
 	packetConn net.PacketConn
 	addr       string
 	closed     atomic.Bool
+	managed    io.Closer
 }
 
 // RawAddress implements C.Listener
@@ -34,6 +36,9 @@ func (l *UDPListener) Address() string {
 // Close implements C.Listener
 func (l *UDPListener) Close() error {
 	l.closed.Store(true)
+	if l.managed != nil {
+		return l.managed.Close()
+	}
 	return l.packetConn.Close()
 }
 
@@ -50,13 +55,18 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 			inbound.WithSpecialRules(""),
 		}
 	}
-	l, err := lc.ListenPacket(context.Background(), "udp", config.Listen)
+	open := func(addr string) (net.PacketConn, error) {
+		l, err := lc.ListenPacket(context.Background(), "udp", addr)
+		if err == nil {
+			if e := sockopt.UDPReuseaddr(l); e != nil {
+				log.Warnln("Failed to Reuse UDP Address: %s", e)
+			}
+		}
+		return l, err
+	}
+	l, err := open(config.Listen)
 	if err != nil {
 		return nil, err
-	}
-
-	if err := sockopt.UDPReuseaddr(l); err != nil {
-		log.Warnln("Failed to Reuse UDP Address: %s", err)
 	}
 
 	sl := &UDPListener{
@@ -70,7 +80,7 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 	// The same source checks as the TCP listener: the LAN allow/deny lists on the
 	// default listeners, and authentication through an open UDP ASSOCIATE,
 	// whose user the datagram is relayed as.
-	accept := func(remoteAddr net.Addr) (user string, ok bool) {
+	accept := func(l net.PacketConn, remoteAddr net.Addr) (user string, ok bool) {
 		applyDefault := isDefault || store == authStore.Default
 		allowed, skipAuth := inbound.EvaluateRemoteAddr(remoteAddr)
 		if applyDefault && !allowed {
@@ -82,34 +92,41 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 		return lookupAssociation(store, l.LocalAddr(), remoteAddr)
 	}
 
-	conn := N.NewEnhancePacketConn(l)
-	go func() {
-		for {
-			data, put, remoteAddr, err := conn.WaitReadFrom()
-			if err != nil {
-				if put != nil {
-					put()
+	serve := func(l net.PacketConn, tunnel C.Tunnel, closed func() bool) {
+		conn := N.NewEnhancePacketConn(l)
+		go func() {
+			for {
+				data, put, remoteAddr, err := conn.WaitReadFrom()
+				if err != nil {
+					if put != nil {
+						put()
+					}
+					if closed() {
+						break
+					}
+					continue
 				}
-				if sl.closed.Load() {
-					break
+				user, ok := accept(l, remoteAddr)
+				if !ok {
+					if put != nil {
+						put()
+					}
+					continue
 				}
-				continue
-			}
-			user, ok := accept(remoteAddr)
-			if !ok {
-				if put != nil {
-					put()
+				packetAdditions := additions
+				if user != "" {
+					packetAdditions = append(additions[:len(additions):len(additions)], inbound.WithInUser(user))
 				}
-				continue
+				handleSocksUDP(l, tunnel, data, put, remoteAddr, packetAdditions...)
 			}
-			packetAdditions := additions
-			if user != "" {
-				packetAdditions = append(additions[:len(additions):len(additions)], inbound.WithInUser(user))
-			}
-			handleSocksUDP(l, tunnel, data, put, remoteAddr, packetAdditions...)
-		}
-	}()
+		}()
 
+	}
+	if hook := packetHook.Load(); hook != nil {
+		sl.managed = (*hook)(l, tunnel, open, serve)
+	} else {
+		serve(l, tunnel, sl.closed.Load)
+	}
 	return sl, nil
 }
 
@@ -129,4 +146,19 @@ func handleSocksUDP(pc net.PacketConn, tunnel C.Tunnel, buf []byte, put func(), 
 		put:     put,
 	}
 	tunnel.HandleUDPPacket(inbound.NewPacket(target, packet, C.SOCKS5, additions...))
+}
+
+// PacketListenerHook lets a host rebind a socket on network changes. Each
+// receive loop owns an immutable socket and dispatcher; the standalone
+// listener starts its ordinary single loop when the hook is nil.
+type PacketListenerHook func(net.PacketConn, C.Tunnel, func(string) (net.PacketConn, error), func(net.PacketConn, C.Tunnel, func() bool)) io.Closer
+
+var packetHook atomic.Pointer[PacketListenerHook]
+
+func SetPacketListenerHook(f PacketListenerHook) {
+	if f == nil {
+		packetHook.Store(nil)
+		return
+	}
+	packetHook.Store(&f)
 }
