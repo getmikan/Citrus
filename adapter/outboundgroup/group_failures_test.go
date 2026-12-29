@@ -131,11 +131,22 @@ func TestCanceledDialIsNoFailure(t *testing.T) {
 				}
 				_, err := g.DialContext(ctx, &C.Metadata{})
 				require.Error(t, err)
-				time.Sleep(100 * time.Millisecond) // counted in a goroutine
-				require.Equal(t, want, failuresOf(g.base()))
+				requireFailures(t, want, g.base())
 			})
 		}
 	}
+}
+
+// requireFailures waits for the goroutine that counts a failure. That none is
+// counted can only be seen after a while.
+func requireFailures(t *testing.T, want int, gb *GroupBase) {
+	t.Helper()
+	if want == 0 {
+		time.Sleep(100 * time.Millisecond)
+		require.Zero(t, failuresOf(gb))
+		return
+	}
+	require.Eventually(t, func() bool { return failuresOf(gb) == want }, 10*time.Second, time.Millisecond)
 }
 
 func TestCanceledPacketDialIsNoFailure(t *testing.T) {
@@ -154,8 +165,7 @@ func TestCanceledPacketDialIsNoFailure(t *testing.T) {
 				}
 				_, err := g.ListenPacketContext(ctx, &C.Metadata{NetWork: C.UDP})
 				require.Error(t, err)
-				time.Sleep(100 * time.Millisecond)
-				require.Equal(t, want, failuresOf(g.base()))
+				requireFailures(t, want, g.base())
 			})
 		}
 	}

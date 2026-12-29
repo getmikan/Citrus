@@ -1,0 +1,95 @@
+---
+title: Finalmask
+description: finalmask changes how a VLESS or Trojan connection looks on the wire, with the same masks as Xray's finalmask.
+---
+
+`finalmask` puts masks between TLS and the network: they cut, pad or re-encode the bytes a VLESS or Trojan connection sends. The block has the format of `streamSettings.finalmask` in Xray, and Citrus works with Xray v26.12.22 on either side. Without the key nothing changes.
+
+Masks do not encrypt and do not authenticate. Keep TLS or REALITY on.
+
+```yaml
+proxies:
+  - name: masked
+    type: vless
+    server: node.example.com
+    port: 443
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    tls: true
+    servername: node.example.com
+    finalmask:
+      tcp:
+        - type: fragment
+          packets: tlshello
+          length: 100-200
+        - type: sudoku
+          password: secret
+
+listeners:
+  - name: masked-in
+    type: vless
+    port: 443
+    users: [{ uuid: b831381d-6324-4d53-ad4f-8cda48b30811 }]
+    certificate: ./server.crt
+    private-key: ./server.key
+    finalmask:
+      tcp:
+        - type: sudoku
+          password: secret
+```
+
+The first mask of a list is next to TLS, the last one is what the network sees. Both sides need the same masks in the same order, except those marked "client only" below. A list holds at most 16 masks.
+
+The options of a mask go beside `type` or, as Xray writes them, under `settings`. Both `max-split` and `maxSplit` are read. A mask or an option Citrus does not know is a config error that names it.
+
+## Where it works
+
+| List | Connections |
+| --- | --- |
+| `tcp` | VLESS and Trojan over TCP: plain, WebSocket, gRPC and XHTTP, with TLS or REALITY. |
+| `udp` | VLESS with XHTTP over HTTP/3 only: `network: xhttp` and `alpn: [h3]` on a proxy, `xhttp-config` and `h3` in `alpn` on a listener. |
+
+`finalmask` does not go together with `fragment-opts` (for `tcp`), `download-settings` or xdrive.
+
+## TCP masks
+
+| Mask | What it does | Options |
+| --- | --- | --- |
+| `fragment` | Client only. Cuts the ClientHello (`packets: tlshello`, must be the first mask) or the first writes (`packets: 1-3`). To cut the ClientHello alone, [`fragment-opts`](/Citrus/en/start/fragment/) is simpler. | `packets`, `length` or `lengths`, `delay` or `delays` in ms, `max-split` |
+| `header-custom` | Sends made-up headers both ways before the connection starts. A client that sends others gets `errors`. | `clients`, `servers`, `errors` |
+| `sudoku` | Re-encodes every byte. Traffic from the client grows at least 4 times. | `password`, `ascii`, `custom-table` or `custom-tables`, `padding-min`, `padding-max` |
+
+## UDP masks
+
+| Mask | What it does | Options |
+| --- | --- | --- |
+| `noise` | Client only. Sends junk packets before the first packet, and again after `reset` seconds of silence. | `reset`, `noise` |
+| `header-custom` | Puts a header on every packet, or with `mode: standalone` exchanges one before the first. | `mode`, `client`, `server` |
+| `sudoku` | Re-encodes every packet, at least 4 times longer: a QUIC packet no longer fits one IP packet and is fragmented. Must be the last mask. | as for TCP |
+| `udphop` | Client only. Changes the local port, or the server's address and port, every `interval` seconds. The server must receive all those ports, for example through a firewall redirect. Must be the last mask. | `mode` (`intervalLocal`, `intervalRemote`, `perConnRemote`), `interval`, `remote-ips`, `remote-ports` |
+| `xdns` | Carries the packets in DNS queries and answers. Must be the last mask. | `domains`, `resolvers`, `extra-poll` |
+
+### xdns
+
+```yaml
+# client; a listener has the same domains and no resolvers
+finalmask:
+  udp:
+    - type: xdns
+      domains:
+        - names: [t.example.com]
+          types: [16]      # 16 TXT, 5 CNAME, 28 AAAA
+          edns0: 4096
+      resolvers:
+        - addrs: ["udp://203.0.113.5:53"]
+```
+
+QUIC needs at least 1280 bytes in every answer, so `edns0: 4096` has to be set on both sides, and records of type A never fit; Citrus refuses such a config. Many public resolvers limit answers to about 1232 bytes, and through them the tunnel does not work. Point `resolvers` at the server itself or at a resolver that lets large answers through.
+
+It is slow, a last resort. The listener sees xdns clients under made-up addresses from `fd00::/64`, not their own.
+
+## What is not supported
+
+- The older compact XDNS (`domain` or `domains` as plain names, before Xray v26.9.30). It carries at most 223 bytes in a packet and was made for mKCP, which Citrus does not have.
+- `mkcp-legacy`, `realm`, `turn`, `xicmp`, `xmc`, `quicParams`, scripts in `noise`, DNS over HTTPS in `xdns`. The error says what to use instead where there is something.
+- `filter` and `proxy-protocol`: use rules and the `proxy-protocol` option of the listener.
+- The `fm` parameter of `vless://` links is not read.

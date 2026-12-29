@@ -90,6 +90,7 @@ The controller in Citrus is locked down harder than in mihomo. How it works is o
 - **`http(s)://` and `socks5://` links** no longer turn on `skip-cert-verify` by themselves. It is on only when the link has `skip-cert-verify`, `allowInsecure` or `insecure` set to 1 or true.
 - **`tcp-concurrent`** dials at most 8 addresses per connection and at most 4 at once, and cancels the losing attempts.
 - **DIRECT** connects to the address the IP rules checked, and does not resolve the name again.
+- **`finalmask`** on VLESS and Trojan puts Xray's masks between TLS and the network, on proxies and listeners. mihomo skips the key. Both sides need the same masks. See [Finalmask](/Citrus/en/start/finalmask/).
 - **`fragment-opts`** on VLESS, Trojan and AnyTLS cuts the ClientHello, where mihomo skips the key. `packets` other than `tlshello`, a bad value, and a proxy without `tls` or with shadow-tls, restls or jls are config errors. See [Splitting the ClientHello](/Citrus/en/start/fragment/).
 
 ## Core updates

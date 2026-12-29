@@ -299,3 +299,24 @@ func TestPacketConnKeepsSyscallConn(t *testing.T) {
 	_, ok := pc.(syscall.Conn)
 	assert.True(t, ok, "a guarded UDP socket must still look like a system conn")
 }
+
+// BlockReason is the judgement of an address without the config: neither an
+// allow-list nor a guard that is off lets an address through, and an address
+// this host gets later is known from then on.
+func TestBlockReason(t *testing.T) {
+	withOptions(t, Options{Enable: false, AllowIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}})
+	own := netip.MustParseAddr("93.184.216.34")
+	hasOwn := false
+	oldIsLocal := isLocalIP
+	isLocalIP = func(addr netip.Addr) bool { return hasOwn && addr == own }
+	t.Cleanup(func() { isLocalIP = oldIsLocal })
+
+	for _, addr := range []string{"127.0.0.1", "10.0.0.1", "fe80::1%eth0", "::ffff:192.168.0.1", "169.254.169.254"} {
+		assert.NotEmpty(t, BlockReason(netip.MustParseAddr(addr)), addr)
+	}
+	assert.NotEmpty(t, BlockReason(netip.Addr{}))
+	assert.Empty(t, BlockReason(own))
+	hasOwn = true
+	assert.Equal(t, "address of this host", BlockReason(own))
+	assert.Equal(t, "address of this host", BlockReason(netip.MustParseAddr("::ffff:93.184.216.34")))
+}

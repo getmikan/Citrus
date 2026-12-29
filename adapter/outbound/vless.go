@@ -81,6 +81,7 @@ type VlessOption struct {
 	JLSOpts           JLSOptions        `proxy:"jls-opts,omitempty"`
 	RealityOpts       RealityOptions    `proxy:"reality-opts,omitempty"`
 	FragmentOpts      FragmentOption    `proxy:"fragment-opts,omitempty"`
+	FinalMask         FinalMaskOption   `proxy:"finalmask,omitempty"`
 	HTTPOpts          HTTPOptions       `proxy:"http-opts,omitempty"`
 	HTTP2Opts         HTTP2Options      `proxy:"h2-opts,omitempty"`
 	GrpcOpts          GrpcOptions       `proxy:"grpc-opts,omitempty"`
@@ -634,6 +635,16 @@ func NewVless(option VlessOption) (*Vless, error) {
 	}
 	plugin := v.shadowTLSConfig != nil || v.restlsConfig != nil || v.jlsConfig != nil
 	if v.dialer, err = fragmentDialerOf(option.Name, option.FragmentOpts, option.BasicOption, v.dialer, option.TLS, plugin); err != nil {
+		return nil, err
+	}
+	if v.dialer, err = finalMaskDialerOf(option.FinalMask, finalMaskUse{
+		proxyType: "vless",
+		network:   option.Network,
+		alpn:      option.ALPN,
+		tls:       option.TLS,
+		fragment:  option.FragmentOpts != (FragmentOption{}),
+		download:  option.XHTTPOpts.DownloadSettings != nil,
+	}, v.dialer); err != nil {
 		return nil, err
 	}
 

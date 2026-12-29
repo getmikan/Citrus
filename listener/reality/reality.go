@@ -34,8 +34,9 @@ type Config struct {
 	Proxy             string
 	// PublicDest says that Dest is a host on the public internet. Its name is then
 	// looked up for every dial, addresses of this host and of local networks are
-	// dropped, and the address that passed is dialed instead of the name: a name
-	// that starts to resolve inside (DNS rebinding) does not lead probes there.
+	// dropped, and an address that passed is dialed, by a remote proxy as well: a
+	// name that starts to resolve inside (DNS rebinding) does not lead probes
+	// there. The routing rules still see the name.
 	// A Dest that is local on purpose (localhost, a loopback or private address)
 	// is a config error with it.
 	PublicDest bool
@@ -57,6 +58,9 @@ type Config struct {
 	// lookupIP resolves the host of Dest under PublicDest; nil means the
 	// resolver of the core. Tests replace it.
 	lookupIP func(ctx context.Context, host string) ([]netip.Addr, error)
+	// blockReason judges an address under PublicDest; nil means
+	// egress.BlockReason. Tests replace it.
+	blockReason func(addr netip.Addr) string
 }
 
 func (c Config) Build(tunnel C.Tunnel) (*Builder, error) {
@@ -125,16 +129,15 @@ func (c Config) Build(tunnel C.Tunnel) (*Builder, error) {
 			return nil, fmt.Errorf("public-dest: %w", err)
 		}
 	}
-	realityConfig.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if c.PublicDest {
-			publicAddress, err := c.resolvePublicDest(ctx, address)
-			if err != nil {
-				log.Debugln("[REALITY] dest %s is not dialed, public-dest: %v", address, err)
-				return nil, fmt.Errorf("public-dest %s: %w", address, err)
-			}
-			address = publicAddress
+	if c.PublicDest {
+		dest := &publicDest{Config: c, tunnel: tunnel}
+		realityConfig.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			return dest.dial(ctx, address)
 		}
-		return inner.HandleTcp(tunnel, address, c.Proxy)
+	} else {
+		realityConfig.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			return inner.HandleTcp(tunnel, address, c.Proxy)
+		}
 	}
 
 	realityConfig.LimitFallbackUpload = c.LimitFallbackUpload

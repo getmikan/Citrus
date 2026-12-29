@@ -3,12 +3,14 @@ package reality
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/component/publicaddr"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -184,6 +186,12 @@ func TestPublicDestDialsTheCheckedAddress(t *testing.T) {
 			if metadata.Host != "" {
 				t.Errorf("the name %q is dialed, and would be looked up again", metadata.Host)
 			}
+			if !metadata.DstIPPinned {
+				t.Error("the tunnel may put another destination in place of the address")
+			}
+			if testCase.answers != nil && metadata.RuleHost() != "example.com" {
+				t.Errorf("the rules see the name %q", metadata.RuleHost())
+			}
 			if got := metadata.RemoteAddress(); got != testCase.want {
 				t.Errorf("dialed %s, want %s", got, testCase.want)
 			}
@@ -245,4 +253,73 @@ func TestWithoutPublicDestEveryDestIsDialedAsWritten(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The addresses of the host change while the config stays: each dial asks anew.
+func TestPublicDestOwnAddressComesAndGoes(t *testing.T) {
+	own := ""
+	config := testConfig()
+	config.PublicDest = true
+	config.lookupIP = lookupOf(map[string][]string{"example.com": {"93.184.216.34", "2606:4700::1111"}})
+	config.blockReason = func(addr netip.Addr) string {
+		if addr.String() == own {
+			return "address of this host"
+		}
+		return ""
+	}
+	tunnel := newDialedTunnel()
+	builder, err := config.Build(tunnel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ own, want string }{
+		{"", "93.184.216.34:443"},
+		{"93.184.216.34", "[2606:4700::1111]:443"},
+		{"2606:4700::1111", "93.184.216.34:443"},
+	} {
+		own = step.own
+		metadata, err := dialBuilt(t, builder, tunnel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := metadata.RemoteAddress(); got != step.want {
+			t.Errorf("with %q on this host, dialed %s, want %s", own, got, step.want)
+		}
+	}
+}
+
+func TestPublicDestRefusesOwnAddress(t *testing.T) {
+	for _, dest := range []string{"example.com:443", "93.184.216.34:443"} {
+		config := testConfig()
+		config.Dest = dest
+		config.PublicDest = true
+		config.lookupIP = lookupOf(map[string][]string{"example.com": {"93.184.216.34"}})
+		config.blockReason = func(netip.Addr) string { return "address of this host" }
+		if _, err := dialDest(t, config); !errors.Is(err, errNoPublicDest) || !strings.Contains(err.Error(), "address of this host") {
+			t.Errorf("%s: %v", dest, err)
+		}
+	}
+}
+
+func TestPublicDestOrder(t *testing.T) {
+	config := testConfig()
+	config.lookupIP = lookupOf(map[string][]string{"example.com": {
+		"2606:4700::1", "::ffff:1.1.1.1", "1.1.1.1", "10.0.0.1", "2606:4700::2", "2606:4700::3", "8.8.8.8",
+	}})
+	config.blockReason = publicOnly
+	addrs, err := config.resolve(context.Background(), "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[1.1.1.1 2606:4700::1 8.8.8.8 2606:4700::2 2606:4700::3]"
+	if got := fmt.Sprint(addrs); got != want {
+		t.Errorf("order %s, want %s", got, want)
+	}
+}
+
+func publicOnly(addr netip.Addr) string {
+	if !publicaddr.IsPublicIP(addr) {
+		return "not public"
+	}
+	return ""
 }

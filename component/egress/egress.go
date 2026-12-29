@@ -91,6 +91,24 @@ var isLocalIP = func(addr netip.Addr) bool {
 	return err == nil && local
 }
 
+// BlockReason tells why addr is not a host on the public internet, or "" when it
+// is one: a private, loopback, link-local, reserved or cloud metadata address,
+// or an address assigned to this host now. The allow-lists do not count here;
+// the guard applies them before it asks.
+func BlockReason(addr netip.Addr) string {
+	// an IPv6 zone only names an interface of this host, and the socket
+	// ignores it for an address that is not link-local: the address is
+	// judged without it, or "<this host's IPv6>%x" would pass for another host
+	addr = addr.Unmap().WithZone("")
+	if !publicaddr.IsPublicIP(addr) {
+		return "private, loopback, link-local, reserved or cloud metadata address"
+	}
+	if isLocalIP(addr) {
+		return "address of this host"
+	}
+	return ""
+}
+
 // IsServerInbound reports whether connections of the inbound type come from
 // the authenticated users of a server protocol, which the guard covers by
 // default. The local client inbounds (http, socks, mixed, redir, tproxy, tun,
@@ -151,9 +169,6 @@ func (g *Guard) CheckAddrPort(ap netip.AddrPort) error {
 	if o == nil {
 		return nil
 	}
-	// an IPv6 zone only names an interface of this host, and the socket
-	// ignores it for an address that is not link-local: the address is
-	// judged without it, or "<this host's IPv6>%x" would pass for another host
 	addr := ap.Addr().Unmap().WithZone("")
 	if !addr.IsValid() {
 		// a socket sends to the unspecified address, this host, in its place
@@ -169,11 +184,8 @@ func (g *Guard) CheckAddrPort(ap netip.AddrPort) error {
 			return nil
 		}
 	}
-	if !publicaddr.IsPublicIP(addr) {
-		return &BlockedError{Addr: addr, Reason: "private, loopback, link-local, reserved or cloud metadata address", Inbound: g.inbound}
-	}
-	if isLocalIP(addr) {
-		return &BlockedError{Addr: addr, Reason: "address of this host", Inbound: g.inbound}
+	if reason := BlockReason(addr); reason != "" {
+		return &BlockedError{Addr: addr, Reason: reason, Inbound: g.inbound}
 	}
 	return nil
 }

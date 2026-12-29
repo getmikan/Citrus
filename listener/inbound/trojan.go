@@ -7,6 +7,7 @@ import (
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/trojan"
 	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/transport/finalmask/option"
 )
 
 type TrojanOption struct {
@@ -31,6 +32,7 @@ type TrojanOption struct {
 	RealityConfig      RealityConfig  `inbound:"reality-config,omitempty"`
 	MuxOption          MuxOption      `inbound:"mux-option,omitempty"`
 	SSOption           TrojanSSOption `inbound:"ss-option,omitempty"`
+	FinalMask          option.Option  `inbound:"finalmask,omitempty"`
 }
 
 type TrojanUser struct {
@@ -59,6 +61,11 @@ type Trojan struct {
 func NewTrojan(options *TrojanOption) (*Trojan, error) {
 	base, err := newStreamBase(&options.BaseOption)
 	if err != nil {
+		return nil, err
+	}
+	// here as well as in the listener: a block that does not parse must fail
+	// before it is compared with the running one
+	if _, err := options.FinalMask.Parse(); err != nil {
 		return nil, err
 	}
 	users := make([]LC.TrojanUser, len(options.Users))
@@ -98,6 +105,7 @@ func NewTrojan(options *TrojanOption) (*Trojan, error) {
 				Method:   options.SSOption.Method,
 				Password: options.SSOption.Password,
 			},
+			FinalMask: options.FinalMask,
 		},
 	}, nil
 }

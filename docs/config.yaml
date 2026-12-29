@@ -956,6 +956,34 @@ proxies: # socks5
     #   username: jls-user
     #   password: jls-password
     # reality-opts: ...
+    # finalmask: # masks of Xray's streamSettings.finalmask between TLS and the network, also on trojan. Unset: nothing changes
+    #   # First entry next to TLS, last entry on the wire, at most 16. Unknown masks and options are config errors.
+    #   # The server needs the same list, except fragment, noise and udphop. Not with fragment-opts or download-settings.
+    #   tcp: # raw, ws, grpc, xhttp; TLS or REALITY
+    #     - type: fragment # client only; "tlshello" must be the first entry
+    #       packets: tlshello # or a range of writes, 1-3
+    #       length: 100-200
+    #       delay: 0 # ms
+    #     - type: header-custom
+    #       clients: [[{ type: str, packet: "hello" }, { rand: 8 }]]
+    #       servers: [[{ type: str, packet: "world" }]]
+    #     - type: sudoku # the client's traffic grows at least 4 times
+    #       password: secret
+    #   udp: # vless with network: xhttp and alpn: [h3] only
+    #     - type: noise # client only
+    #       reset: 60 # seconds of silence before the noise is sent again
+    #       noise: [{ rand: 20-60, delay: 1-5 }]
+    #     - type: header-custom
+    #       client: [{ rand: 4 }]
+    #       server: [{ rand: 4 }]
+    #     # one of sudoku, udphop (client only) and xdns, as the last entry:
+    #     - type: xdns
+    #       domains: [{ names: [t.example.com], types: [16], edns0: 4096 }] # QUIC does not fit with a smaller edns0
+    #       resolvers: [{ addrs: ["udp://203.0.113.5:53"] }] # client only; must pass answers over 1280 bytes
+    #     # - type: udphop
+    #     #   mode: intervalLocal,intervalRemote # and perConnRemote
+    #     #   interval: 30 # seconds, at least 5
+    #     #   remote-ports: 443,20000-30000
 
   - name: "vless-vision"
     type: vless
@@ -1274,6 +1302,8 @@ proxies: # socks5
     #   username: jls-user
     #   password: jls-password
     # reality-opts: ...
+    # finalmask: # only tcp, see vless-tcp
+    #   tcp: [{ type: sudoku, password: secret }]
 
   - name: trojan-grpc
     server: server
@@ -2742,6 +2772,9 @@ listeners:
     #   sc-stream-up-server-secs: "20-80"
     #   sc-max-each-post-bytes: 1000000
     #   server-max-header-bytes: 0 # 请求头大小上限（h1 与 h2），0 为 1 MiB；Xray-core 默认 8192。数据放在 header/cookie 时需足够大
+    # finalmask: # the masks of the clients (see vless-tcp in proxies), also on trojan listeners (tcp only)
+    #   tcp: [{ type: sudoku, password: secret }]
+    #   # udp: [{ type: header-custom, client: [{ rand: 4 }], server: [{ rand: 4 }] }] # needs xhttp-config and h3 in alpn
     # alpn: [h3] # 仅与 xhttp-config 一起使用。默认（不填）只在 TCP 上提供 h2 与 http/1.1
     #   Which HTTP versions the xhttp inbound serves. Unset: h2 and http/1.1 over TCP, as before.
     #   [h3]: XHTTP over HTTP/3 (QUIC) on UDP only, as Xray-core's `alpn: ["h3"]`.
@@ -2801,9 +2834,12 @@ listeners:
       server-names:
         - test.com
       # max-time-difference: 60000 # 选填, 允许的客户端时间误差 (毫秒, 同 Xray 的 maxTimeDiff), 默认 0 不检查
-      # public-dest: true # 选填, 声明 dest 是公网主机, 也适用于其他入站的 reality-config。每次拨号前解析 dest, 丢弃回环、私有、链路本地、CGNAT、组播、未指定等非公网地址 (含 IPv4-mapped),
-      #                   # 并直接拨通过检查的 IP 而不是域名, 域名日后被解析到内网 (DNS rebinding) 时回落不会进入内网; 没有公网地址时该连接被拒绝
-      #                   # 注意: 开启后规则和 proxy 看到的是 IP 而不是域名; dest 为 localhost 或回环/私有 IP (例如回落到本机站点) 时不要开启, 否则配置报错
+      # public-dest: true # 选填, 声明 dest 是公网主机, 也适用于其他入站的 reality-config。每次拨号前解析 dest, 丢弃回环、私有、链路本地、CGNAT、组播、未指定等非公网地址 (含 IPv4-mapped)
+      #                   # 以及本机网卡当前的地址 (包括公网地址; 不受 egress-guard 的 allow-ips 影响), 只拨通过检查的 IP, 域名日后被解析到内网 (DNS rebinding) 时回落不会进入内网; 没有可用地址时该连接被拒绝
+      #                   # 有多个可用地址时依次尝试 (最多 4 个, IPv4/IPv6 交替), 前一个失败或 500 毫秒内未连上即尝试下一个
+      #                   # 域名规则匹配 dest 的域名, IP 规则匹配所拨的 IP; 经由远端代理 (规则或 proxy) 时发给代理的也是该 IP 而不是域名, 远端不会再次解析
+      #                   # 注意: 地址在本机检查, 云主机 1:1 NAT 的公网 IP 不在网卡上, 无法识别为本机
+      #                   # 注意: dest 为 localhost、回环/私有 IP (否则配置报错), 或指向本机的域名/公网 IP (否则连接被拒绝, 日志有警告) 时不要开启
       # 以下为选填, 与 Xray 服务端 (v26.9.8+) 的 REALITY 选项一致, 也适用于其他入站的 reality-config
       # mldsa65-seed: xxx # Xray 的 mldsa65Seed (可由 xray mldsa65 生成), 对临时证书做 ML-DSA-65 签名; 客户端的 mldsa65-verify (分享链接 pqv) 填对应公钥
       #                   # 注意: dest 的证书链需足够长 (约 3.5 KB 以上) 以容纳签名, 否则握手失败

@@ -7,6 +7,8 @@ import (
 
 	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
+
+	"github.com/stretchr/testify/require"
 )
 
 // The failures are reported by hand and the start of the streak is moved back,
@@ -18,12 +20,25 @@ func testFailedWindow(t *testing.T, max int, gap time.Duration, failures int, wa
 	for i := 0; i < failures; i++ {
 		gb.failedTestMux.Lock()
 		gb.failedTime = gb.failedTime.Add(-gap)
+		times, start := gb.failedTimes, gb.failedTime
 		gb.failedTestMux.Unlock()
 		gb.onDialFailed(C.Vless, errors.New("i/o timeout"), func() { checked <- struct{}{} })
-		time.Sleep(50 * time.Millisecond) // counted in a goroutine
+		// counted in a goroutine: a longer streak, or the start of a new one
+		require.Eventually(t, func() bool {
+			gb.failedTestMux.Lock()
+			defer gb.failedTestMux.Unlock()
+			return gb.failedTimes != times || !gb.failedTime.Equal(start)
+		}, 10*time.Second, time.Millisecond)
 	}
-	if got := len(checked) > 0; got != want {
-		t.Fatalf("health check started: %v, want %v", got, want)
+	wait := 50 * time.Millisecond
+	if want {
+		wait = 10 * time.Second // a busy runner is slow to start the goroutine
+	}
+	select {
+	case <-checked:
+		require.True(t, want, "health check started")
+	case <-time.After(wait):
+		require.False(t, want, "no health check")
 	}
 }
 

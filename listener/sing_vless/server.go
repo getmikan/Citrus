@@ -26,6 +26,7 @@ import (
 	"github.com/metacubex/mihomo/listener/sing"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/ntp"
+	"github.com/metacubex/mihomo/transport/finalmask"
 	"github.com/metacubex/mihomo/transport/gun"
 	"github.com/metacubex/mihomo/transport/v2ray"
 	"github.com/metacubex/mihomo/transport/vless"
@@ -129,7 +130,21 @@ func New(config LC.VlessServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
 		config.ALPN = nil
 	}
 
+	masks, err := config.FinalMask.Parse()
+	if err != nil {
+		return nil, err
+	}
+	if err = masks.CheckServer(); err != nil {
+		return nil, err
+	}
+	if masks.NeedsTLSHello() {
+		log.Warnln("[VLESS] %s: the fragment of finalmask.tcp does nothing on a listener with packets \"tlshello\", only clients send a ClientHello", config.Listen)
+	}
+
 	if config.XDriveConfig != nil {
+		if masks != nil {
+			return nil, errors.New("finalmask does not apply to xdrive, whose connections go through the storage service")
+		}
 		if sl.decryption == nil {
 			return nil, errors.New("xdrive requires VLESS decryption")
 		}
@@ -264,6 +279,12 @@ func New(config LC.VlessServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
 		if err = h3SecurityError(securityModes); err != nil {
 			return nil, err
 		}
+	}
+	if masks.HasUDP() && !(xhttpOn && serveH3) {
+		return nil, errors.New("finalmask.udp needs xhttp over HTTP/3 (xhttp-config and h3 in alpn), this VLESS listener runs over TCP: use finalmask.tcp")
+	}
+	if masks.HasTCP() && !serveTCP {
+		return nil, errors.New("finalmask.tcp does nothing with alpn: [h3], which runs over UDP: use finalmask.udp")
 	}
 	if !serveTCP && (config.WsPath != "" || config.GrpcServiceName != "") {
 		// ws and gRPC do not run over HTTP/3, and nothing would listen on TCP
@@ -401,6 +422,8 @@ func New(config LC.VlessServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
 				return nil, err
 			}
 			tcpAddr = l.Addr()
+			// the masks sit under TLS, REALITY and the others, as in Xray
+			l = finalmask.NewListener(l, masks)
 			if shadowTLSBuilder != nil {
 				l = shadowTLSBuilder.NewListener(l)
 			} else if restlsBuilder != nil {
@@ -444,6 +467,9 @@ func New(config LC.VlessServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
 			}
 			if err := sockopt.UDPReuseaddr(pc); err != nil {
 				log.Warnln("Failed to Reuse UDP Address: %s", err)
+			}
+			if pc, err = masks.WrapPacketConnServer(pc); err != nil {
+				return nil, err
 			}
 			// NextProtos is complete here; ConfigureTLSConfig offers h3 alone on a clone
 			h3l, err := listenH3(pc, tlsConfig, httpServer.Handler, config.XHTTPConfig.ServerMaxHeaderBytes)

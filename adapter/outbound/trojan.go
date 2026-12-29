@@ -63,6 +63,7 @@ type TrojanOption struct {
 	JLSOpts           JLSOptions       `proxy:"jls-opts,omitempty"`
 	RealityOpts       RealityOptions   `proxy:"reality-opts,omitempty"`
 	FragmentOpts      FragmentOption   `proxy:"fragment-opts,omitempty"`
+	FinalMask         FinalMaskOption  `proxy:"finalmask,omitempty"`
 	GrpcOpts          GrpcOptions      `proxy:"grpc-opts,omitempty"`
 	WSOpts            WSOptions        `proxy:"ws-opts,omitempty"`
 	SSOpts            TrojanSSOption   `proxy:"ss-opts,omitempty"`
@@ -345,6 +346,15 @@ func NewTrojan(option TrojanOption) (*Trojan, error) {
 	}
 	plugin := t.shadowTLSConfig != nil || t.restlsConfig != nil || t.jlsConfig != nil
 	if t.dialer, err = fragmentDialerOf(option.Name, option.FragmentOpts, option.BasicOption, t.dialer, true, plugin); err != nil {
+		return nil, err
+	}
+	if t.dialer, err = finalMaskDialerOf(option.FinalMask, finalMaskUse{
+		proxyType: "trojan",
+		network:   option.Network,
+		alpn:      option.ALPN,
+		tls:       true,
+		fragment:  option.FragmentOpts != (FragmentOption{}),
+	}, t.dialer); err != nil {
 		return nil, err
 	}
 

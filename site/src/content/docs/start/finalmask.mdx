@@ -1,0 +1,95 @@
+---
+title: Finalmask
+description: finalmask меняет вид соединения VLESS или Trojan в сети теми же масками, что и finalmask в Xray.
+---
+
+`finalmask` ставит маски между TLS и сетью: они режут, дополняют или перекодируют байты, которые отправляет соединение VLESS или Trojan. Формат блока тот же, что у `streamSettings.finalmask` в Xray, и Citrus работает с Xray v26.12.22 на любой из сторон. Без этого ключа ничего не меняется.
+
+Маски не шифруют и не проверяют, кто подключился. TLS или REALITY остаются нужны.
+
+```yaml
+proxies:
+  - name: masked
+    type: vless
+    server: node.example.com
+    port: 443
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    tls: true
+    servername: node.example.com
+    finalmask:
+      tcp:
+        - type: fragment
+          packets: tlshello
+          length: 100-200
+        - type: sudoku
+          password: secret
+
+listeners:
+  - name: masked-in
+    type: vless
+    port: 443
+    users: [{ uuid: b831381d-6324-4d53-ad4f-8cda48b30811 }]
+    certificate: ./server.crt
+    private-key: ./server.key
+    finalmask:
+      tcp:
+        - type: sudoku
+          password: secret
+```
+
+Первая маска списка стоит рядом с TLS, последняя — то, что видит сеть. На обеих сторонах нужны одни и те же маски в одном порядке, кроме тех, что ниже отмечены «только клиент». В списке не больше 16 масок.
+
+Параметры маски пишутся рядом с `type` или, как в Xray, внутри `settings`. Читаются и `max-split`, и `maxSplit`. Незнакомая маска или параметр — ошибка конфига, которая их назовёт.
+
+## Где работает
+
+| Список | Соединения |
+| --- | --- |
+| `tcp` | VLESS и Trojan поверх TCP: без транспорта, WebSocket, gRPC и XHTTP, с TLS или REALITY. |
+| `udp` | Только VLESS с XHTTP по HTTP/3: `network: xhttp` и `alpn: [h3]` у прокси, `xhttp-config` и `h3` в `alpn` у входящего. |
+
+`finalmask` не сочетается с `fragment-opts` (для `tcp`), `download-settings` и xdrive.
+
+## Маски TCP
+
+| Маска | Что делает | Параметры |
+| --- | --- | --- |
+| `fragment` | Только клиент. Режет ClientHello (`packets: tlshello`, должна быть первой) или первые записи (`packets: 1-3`). Чтобы резать один ClientHello, проще [`fragment-opts`](/Citrus/start/fragment/). | `packets`, `length` или `lengths`, `delay` или `delays` в мс, `max-split` |
+| `header-custom` | Перед началом соединения стороны обмениваются заданными заголовками. Клиент с другими заголовками получает `errors`. | `clients`, `servers`, `errors` |
+| `sudoku` | Перекодирует каждый байт. Трафик от клиента растёт не меньше чем в 4 раза. | `password`, `ascii`, `custom-table` или `custom-tables`, `padding-min`, `padding-max` |
+
+## Маски UDP
+
+| Маска | Что делает | Параметры |
+| --- | --- | --- |
+| `noise` | Только клиент. Шлёт мусорные пакеты перед первым пакетом и снова после `reset` секунд тишины. | `reset`, `noise` |
+| `header-custom` | Добавляет заголовок к каждому пакету, а с `mode: standalone` стороны обмениваются им один раз, до первого пакета. | `mode`, `client`, `server` |
+| `sudoku` | Перекодирует каждый пакет, он становится длиннее не меньше чем в 4 раза: пакет QUIC уже не помещается в один IP-пакет и фрагментируется. Должна быть последней. | как у TCP |
+| `udphop` | Только клиент. Каждые `interval` секунд меняет локальный порт или адрес и порт сервера. Сервер должен принимать все эти порты, например через перенаправление в файрволе. Должна быть последней. | `mode` (`intervalLocal`, `intervalRemote`, `perConnRemote`), `interval`, `remote-ips`, `remote-ports` |
+| `xdns` | Переносит пакеты в запросах и ответах DNS. Должна быть последней. | `domains`, `resolvers`, `extra-poll` |
+
+### xdns
+
+```yaml
+# клиент; у входящего те же domains и нет resolvers
+finalmask:
+  udp:
+    - type: xdns
+      domains:
+        - names: [t.example.com]
+          types: [16]      # 16 TXT, 5 CNAME, 28 AAAA
+          edns0: 4096
+      resolvers:
+        - addrs: ["udp://203.0.113.5:53"]
+```
+
+QUIC нужно не меньше 1280 байт в каждом ответе, поэтому `edns0: 4096` задаётся на обеих сторонах, а записи типа A не подходят совсем; такой конфиг Citrus не примет. Многие публичные резолверы ограничивают ответ примерно 1232 байтами, и через них туннель не работает. Укажите в `resolvers` сам сервер или резолвер, который пропускает большие ответы.
+
+Это медленный способ на крайний случай. Входящий видит клиентов xdns под условными адресами из `fd00::/64`, а не под настоящими.
+
+## Что не поддерживается
+
+- Прежний компактный XDNS (`domain` или `domains` простыми именами, до Xray v26.9.30). В его пакет помещается не больше 223 байт, и сделан он для mKCP, которого в Citrus нет.
+- `mkcp-legacy`, `realm`, `turn`, `xicmp`, `xmc`, `quicParams`, скрипты в `noise`, DNS по HTTPS в `xdns`. Ошибка подскажет замену, если она есть.
+- `filter` и `proxy-protocol`: для этого есть правила и параметр `proxy-protocol` входящего.
+- Параметр `fm` в ссылках `vless://` не читается.
