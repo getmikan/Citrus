@@ -9,7 +9,7 @@ description: Что уже сделано в Citrus, над чем мы рабо
 
 ## Сделано
 
-Вышли четыре бета-релиза: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3) и [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). О последнем рассказывает [новость о четвёртой бете](/Citrus/news/beta-4/). Ниже коротко, по темам, а подробно, со ссылкой на каждый PR, всё есть в [журнале изменений](/Citrus/changelog/).
+Вышли пять бета-релизов: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3), [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4) и [`v1.0.0-beta.5`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.5). О последнем рассказывает [новость о пятой бете](/Citrus/news/beta-5/). Ниже коротко, по темам, а подробно, со ссылкой на каждый PR, всё есть в [журнале изменений](/Citrus/changelog/).
 
 ### Пользователи и лимиты
 
@@ -31,6 +31,7 @@ description: Что уже сделано в Citrus, над чем мы рабо
 
 - **Исходящий desync.** `type: desync`, DIRECT-соединение для сетей с DPI-фильтрацией. Он меняет то, как уходит первый TLS ClientHello или QUIC Initial, а не то, что получает сервер: дробление и перестановка, out-of-band, fake с автоматическим TTL, ожидание подтверждения отправки, приманки ClientHello и QUIC. Чего ОС не умеет, ядро не делает молча, а сообщает. Построен на библиотеке [desync](https://github.com/Nemu-x/desync), работает на Windows, Linux, macOS и Android ([#163](https://github.com/getmikan/Citrus/pull/163), [#172](https://github.com/getmikan/Citrus/pull/172), [#180](https://github.com/getmikan/Citrus/pull/180)). См. [Исходящий desync](/Citrus/start/desync/).
 - **Дробление ClientHello.** `fragment-opts` у VLESS, Trojan и AnyTLS, с ключами и смыслом ClashFest и SlothClash ([#204](https://github.com/getmikan/Citrus/pull/204)). См. [Дробление ClientHello](/Citrus/start/fragment/).
+- **Finalmask.** Маски Xray между TLS и сетью у VLESS и Trojan ([#274](https://github.com/getmikan/Citrus/pull/274)). См. [Finalmask](/Citrus/start/finalmask/).
 
 ### Безопасность
 
