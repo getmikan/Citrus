@@ -9,7 +9,7 @@ The roadmap covers the [Citrus](https://github.com/getmikan/Citrus) core and its
 
 ## Done
 
-Four beta releases are out: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3) and [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). The [news about the fourth beta](/Citrus/en/news/beta-4/) tells about the latest one. Below is a short version by topic; the full one, with a link to every PR, is in the [changelog](/Citrus/en/changelog/).
+Five beta releases are out: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3), [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4) and [`v1.0.0-beta.5`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.5). The [news about the fifth beta](/Citrus/en/news/beta-5/) tells about the latest one. Below is a short version by topic; the full one, with a link to every PR, is in the [changelog](/Citrus/en/changelog/).
 
 ### Users and limits
 
@@ -31,6 +31,7 @@ Four beta releases are out: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus
 
 - **The desync outbound.** `type: desync`, a DIRECT connection for networks with DPI filtering. It changes how the first TLS ClientHello or QUIC Initial leaves, not what the server receives: split and disorder, out-of-band, fake with automatic TTL, waiting for the send to be acknowledged, ClientHello and QUIC decoys. What the OS cannot do, the core does not skip silently but reports. Built on the [desync](https://github.com/Nemu-x/desync) library, it works on Windows, Linux, macOS and Android ([#163](https://github.com/getmikan/Citrus/pull/163), [#172](https://github.com/getmikan/Citrus/pull/172), [#180](https://github.com/getmikan/Citrus/pull/180)). See [Desync outbound](/Citrus/en/start/desync/).
 - **Splitting the ClientHello.** `fragment-opts` on VLESS, Trojan and AnyTLS, with the keys and meaning of ClashFest and SlothClash ([#204](https://github.com/getmikan/Citrus/pull/204)). See [Splitting the ClientHello](/Citrus/en/start/fragment/).
+- **Finalmask.** Xray's masks between TLS and the network on VLESS and Trojan ([#274](https://github.com/getmikan/Citrus/pull/274)). See [Finalmask](/Citrus/en/start/finalmask/).
 
 ### Security
 
